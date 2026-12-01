@@ -235,3 +235,42 @@ def test_week_query_picks_the_calendar_week_when_signed_in(server: int) -> None:
     assert '<template id="day-2026-10-01">' in page and "Private summary here" in page
     _, bad = _request(server, "GET", "/?week=nope", cookie=cookie)
     assert '<dialog id="dayDialog">' in bad
+
+
+def test_a_leg_begun_elsewhere_stays_ahead_until_you_are_there() -> None:
+    places = [
+        *PLACES,
+        {"id": "costa-rica", "name": "Costa Rica", "kind": "country"},
+        {"id": "guanacaste", "name": "Guanacaste", "kind": "region", "parent": "costa-rica"},
+        {"id": "mexico", "name": "Mexico", "kind": "country"},
+        {"id": "valle-de-bravo", "name": "Valle de Bravo", "kind": "town", "parent": "mexico"},
+    ]
+    itinerary = [
+        # The start was guessed early; you're still in Costa Rica.
+        {
+            "place": "Mexico — paragliding course (Valle de Bravo)",
+            "status": "planned",
+            "place_id": "valle-de-bravo",
+            "target_window": ["2026-11-29", "2026-12-18"],
+        },
+        # Under way and here (Guanacaste is in Costa Rica).
+        {
+            "place": "Costa Rica",
+            "status": "planned",
+            "place_id": "costa-rica",
+            "target_window": ["2026-11-21", "2026-12-01"],
+        },
+        # Begun, no place that resolves: the plain rule.
+        {"place": "Somewhere", "status": "planned", "target_window": ["2026-11-29", "2026-12-05"]},
+    ]
+    today = date(2026, 11, 30)
+    in_costa_rica = [{"place": "Guanacaste", "place_id": "guanacaste", "from": "2026-11-21"}]
+    data = dashboard.future_map(itinerary, PlaceIndex(places), in_costa_rica, today)
+    assert [s["name"] for s in data["stops"]] == ["Mexico — paragliding course (Valle de Bravo)"]
+
+    # Once the stay moves to Mexico, the leg is where you are.
+    in_mexico = [*in_costa_rica, {"place": "Valle de Bravo", "place_id": "valle-de-bravo"}]
+    in_mexico[0] = {**in_costa_rica[0], "to": "2026-12-01"}
+    in_mexico[1]["from"] = "2026-12-01"
+    data = dashboard.future_map(itinerary, PlaceIndex(places), in_mexico, date(2026, 12, 2))
+    assert data["stops"] == []
