@@ -430,11 +430,19 @@ def _when(entry: Any) -> tuple[date | None, str]:
     return None, ""
 
 
-def _ahead(entry: Any, today: date) -> tuple[date, str] | None:
+def _ahead(
+    entry: Any, today: date, index: PlaceIndex | None = None, here_id: str | None = None
+) -> tuple[date, str] | None:
     """(start, label) for an open itinerary leg still ahead: a window that
     hasn't begun, or a deadline that hasn't passed. Undated entries are the
     wishlist, and a leg already under way is where you are, not where you're
-    headed; neither counts."""
+    headed; neither counts.
+
+    Unless you aren't there: a window that has begun (a guessed start, or
+    today's travel day) while the current stay is somewhere else still counts,
+    so a leg can't vanish between "ahead" and "here". That needs the place
+    index and the current stay's place (`here_id`), and a leg whose place
+    resolves; anything less keeps the plain rule."""
     if not isinstance(entry, dict) or entry.get("status") not in OPEN:
         return None
     start, label = _when(entry)
@@ -442,14 +450,44 @@ def _ahead(entry: Any, today: date) -> tuple[date, str] | None:
         return None
     if entry.get("deadline"):
         return (start, label) if start >= today else None
-    return (start, label) if start > today else None
+    if start > today:
+        return start, label
+    end = _as_date((entry.get("target_window") or [None, None])[-1])
+    if index is None or not here_id or end is None or end < today:
+        return None
+    place_id = entry.get("place_id") or _named_place(
+        index, str(entry.get("place", entry.get("id", "")))
+    )
+    if not place_id or index.get(place_id) is None or _same_place(index, place_id, here_id):
+        return None
+    return start, label
 
 
-def upcoming(itinerary: Any, today: date, limit: int = 8) -> list[tuple[str, str]]:
+def _same_place(index: PlaceIndex, a: str, b: str) -> bool:
+    """Whether one place is the other or contains it (Guanacaste is in Costa Rica)."""
+    return (
+        a == b
+        or any(n.get("id") == a for n in index.ancestors(b))
+        or any(n.get("id") == b for n in index.ancestors(a))
+    )
+
+
+def _here_id(index: PlaceIndex, location_data: Any) -> str | None:
+    node = index.current_place(brief.current_location(location_data or []))
+    return str(node["id"]) if node is not None else None
+
+
+def upcoming(
+    itinerary: Any,
+    today: date,
+    limit: int = 8,
+    index: PlaceIndex | None = None,
+    here_id: str | None = None,
+) -> list[tuple[str, str]]:
     """(place, when) for the legs still ahead, earliest first."""
     rows = []
     for e in itinerary or []:
-        ahead = _ahead(e, today)
+        ahead = _ahead(e, today, index, here_id)
         if ahead is None:
             continue
         rows.append((ahead[0], str(e.get("place", e.get("id", "?"))), ahead[1]))
@@ -563,9 +601,10 @@ def future_map(
         node = index.current_place(current)
         here = {"name": str(current.get("place", "")), **_pin(index, node and node["id"])}
 
+    here_id = _here_id(index, location_data)
     stops: list[tuple[date, dict[str, Any]]] = []
     for e in itinerary or []:
-        ahead = _ahead(e, today)
+        ahead = _ahead(e, today, index, here_id)
         if ahead is None:
             continue
         name = str(e.get("place", e.get("id", "?")))
@@ -1125,8 +1164,12 @@ def render(
     since = _as_date(current.get("from")) if current else None
     here = f"Since {_short(since)} · day {(today - since).days + 1}" if since else ""
 
-    headed = future_map(itinerary, PlaceIndex(vault.read_places()), location, today)
-    legs = [_item(p, when) for p, when in upcoming(itinerary, today)]
+    index = PlaceIndex(vault.read_places())
+    headed = future_map(itinerary, index, location, today)
+    legs = [
+        _item(p, when)
+        for p, when in upcoming(itinerary, today, index=index, here_id=_here_id(index, location))
+    ]
 
     raw_goals = [g for g in disciplines.live_goals(vault) if isinstance(g, dict)]
     slips = {

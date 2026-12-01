@@ -384,8 +384,9 @@ class Api:
             }
 
         legs = []
+        here_id = dashboard._here_id(index, location)
         for e in v.read_itinerary() or []:
-            ahead = dashboard._ahead(e, today)
+            ahead = dashboard._ahead(e, today, index, here_id)
             if ahead is not None:
                 legs.append(
                     {
