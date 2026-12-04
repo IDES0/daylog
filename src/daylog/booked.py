@@ -87,7 +87,7 @@ def read(v: Vault, start: date, end: date) -> dict[date, list[dict[str, Any]]]:
     out: dict[date, list[dict[str, Any]]] = {}
     day = start
     while day <= end:
-        found = clean(v.read_yaml(day_file(day), None))
+        found = clean(v.read_yaml_or_skip(day_file(day), None))
         if found:
             out[day] = found
         day += timedelta(days=1)
