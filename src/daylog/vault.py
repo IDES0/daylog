@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
 
 logger = logging.getLogger(__name__)
 
@@ -350,6 +351,16 @@ class Vault:
             return default
         loaded = _yaml().load(path.read_text(encoding="utf-8"))
         return default if loaded is None else loaded
+
+    def read_yaml_or_skip(self, name: str, default: Any) -> Any:
+        """read_yaml for files other writers commit by hand (the research
+        routine's proposals): one that doesn't parse is logged and read as
+        `default`, so a stray quote can't take down every page that lists them."""
+        try:
+            return self.read_yaml(name, default)
+        except YAMLError as exc:
+            logger.warning("vault: %s isn't valid YAML, skipped: %s", name, exc)
+            return default
 
     def write_yaml(self, name: str, data: Any, commit_message: str) -> Path:
         path = self.path / name

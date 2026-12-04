@@ -198,3 +198,15 @@ def test_decisions_are_journaled_and_listed_so_they_trace_once() -> None:
     assert "decisions (already traced, don't repeat):\n  - Took the Austin job" in listing
     assert "decisions" in extract._ARRAY_FIELDS
     assert "decisions" not in reconcile._CAPTURE_ONLY
+
+
+def test_an_unparseable_proposal_is_skipped_not_fatal(vault: Vault) -> None:
+    folder = vault.path / "research" / "proposals"
+    folder.mkdir(parents=True)
+    # A routine wrote an apostrophe inside a single-quoted string.
+    (folder / "2026-12-02-broken.yaml").write_text(
+        "decision: x\nstatus: pending\nchanges:\n  - edit: goal\n"
+        "    notes: 'until Japan. Austin's wave pool'\n"
+    )
+    (folder / "2026-12-03-fine.yaml").write_text("decision: y\nstatus: pending\nchanges: []\n")
+    assert ripple_flow.pending(vault) == ["research/proposals/2026-12-03-fine.yaml"]
