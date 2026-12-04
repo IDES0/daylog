@@ -262,6 +262,12 @@ status: pending
   `usage.yaml`, `profile.*` or `plans/`. Changes to the itinerary, goals
   or plan go through `research/proposals/` (Job 4), never directly.
 - Everything you write is dated and sourced. No filler, no marketing tone.
+- Before committing, check that every YAML file you wrote parses:
+  `python3 -c "import sys, yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" <files>`
+  (`pip install pyyaml` if needed). Fix any that fail. An apostrophe inside
+  a single-quoted string must be doubled (`Austin''s`); prefer block scalars
+  (`notes: >-`) for long prose. One unparseable proposal once broke the app's
+  home screen for two days.
 - Finish: `git add research places itinerary.yaml && git commit -m
   "research: daily <today>"`, then `git pull --rebase` and `git push`
   (retry the pull/push up to 3 times on rejection; never force-push).

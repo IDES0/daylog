@@ -80,7 +80,7 @@ def pending(v: Vault) -> list[str]:
     return [
         p
         for p in v.list_docs(proposals.FOLDER, "*.yaml")
-        if proposals.is_pending(v.read_yaml(p, None))
+        if proposals.is_pending(v.read_yaml_or_skip(p, None))
     ]
 
 
