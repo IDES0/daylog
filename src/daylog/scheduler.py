@@ -13,13 +13,14 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from daylog import daily, llm, plan_flow, push, runtime, services
+from daylog import daily, llm, location_feed, plan_flow, push, runtime, services
+from daylog.places import PlaceIndex
 from daylog.vault import Vault
 from daylog.webapp.api import Api
 
@@ -48,6 +49,20 @@ def _setup(v: Vault | None, now: datetime | None) -> tuple[Vault, datetime]:
 # -- the jobs --------------------------------------------------------------------------
 
 
+def follow_the_phone(v: Vault, today: date) -> None:
+    """Before the brief: move the base if the phone has slept somewhere else
+    (location_feed.base_move), so the brief, surf and trips start from there."""
+    try:
+        move = location_feed.base_move(v, PlaceIndex(v.read_places()), today)
+    except Exception:
+        logger.exception("checking the base against the phone failed")
+        return
+    if move is not None:
+        title = "Base moved" if move.moved else "Where are you?"
+        body = move.message + (" Undo it under You · Changes." if move.moved else "")
+        push.send(v, title, body, "/#/home")
+
+
 def morning_brief(
     api: Api, v: Vault | None = None, now: datetime | None = None, skip_if_made: bool = False
 ) -> None:
@@ -57,6 +72,7 @@ def morning_brief(
     brief, made when the user woke (webapp/watch.py) or on demand."""
     v, now = _setup(v, now)
     today = now.date()
+    follow_the_phone(v, today)
     if skip_if_made:
         last = services.last_brief(v)
         if last is not None and last.date == today:

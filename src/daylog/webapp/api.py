@@ -280,6 +280,7 @@ class Api:
             (r"/api/voice", self.voice),
             (r"/api/reconcile", self.reconcile),
             (r"/api/journal/(\d{4}-\d{2}-\d{2})/move", self.move_note),
+            (r"/api/places/from-stay", self.name_stay),
             (r"/api/chat", self.chat_send),
             (r"/api/chat/reset", self.chat_reset),
             (r"/api/push/subscribe", self.push_subscribe),
@@ -486,9 +487,8 @@ class Api:
         measured = health.read_days(v, monday, days[-1] + timedelta(days=1))
         bookings = booked.read(v, monday, days[-1])
         places = location_feed.read_days(v, monday, days[-1] + timedelta(days=1))
-        names = {
-            str(n["id"]): str(n.get("name") or n["id"]) for n in v.read_places() if n.get("id")
-        }
+        place_nodes = v.read_places()
+        names = {str(n["id"]): str(n.get("name") or n["id"]) for n in place_nodes if n.get("id")}
         numbers = v.read_yaml(health.FILE, {})
         graph = Graph(v.read_disciplines())
         out = []
@@ -503,6 +503,7 @@ class Api:
                 bookings.get(d),
                 places.get(d, []) + places.get(d + timedelta(days=1), []),
                 names,
+                place_nodes,
             )
             out.append(
                 {
@@ -641,6 +642,33 @@ class Api:
             for i, n in enumerate(journal_move.notes(entry))
         ]
         return 200, {**self._day(day, entry), "transcript": entry.transcript, "told": told}
+
+    def name_stay(self, req: Request, m: re.Match[str]) -> Reply:
+        """The user names a spot the phone stayed at (location_feed.name_stay):
+        their own words, so it's written without a confirm card."""
+        data = self._json(req)
+        day = self._past_day(data.get("date"))
+        raw = (data.get("lat"), data.get("lon"))
+        if not all(isinstance(x, int | float) and not isinstance(x, bool) for x in raw):
+            raise ApiError(400, "bad_coords", "'lat' and 'lon' must be numbers.")
+        lat, lon = float(raw[0]), float(raw[1])  # type: ignore[arg-type]
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ApiError(400, "bad_coords", "Those coordinates aren't on Earth.")
+        v = self._vault()
+        try:
+            place_id, named = location_feed.name_stay(
+                v,
+                PlaceIndex(v.read_places()),
+                day,
+                lat,
+                lon,
+                str(data.get("name") or ""),
+                str(data.get("kind") or "other"),
+            )
+        except location_feed.StayNameError as exc:
+            raise ApiError(409, "cant_name", str(exc)) from exc
+        message = f"Saved. {named} stay{'s' * (named != 1)} there now carry the name."
+        return 200, {"id": place_id, "named": named, "message": message}
 
     def move_note(self, req: Request, m: re.Match[str]) -> Reply:
         """Move one note to the day it was about (journal_move.py). The user's own

@@ -80,9 +80,10 @@ its own planned block. The brief gets today's and tomorrow's bookings.
   one.
 - **Location tracking**: `location.yaml` (a separate, date-ranged history —
   see Vault layout below) drives what the morning brief thinks your
-  current base is, and it only ever changes when extraction detects an
-  explicit statement that you've moved ("I'm in Ubud now"), never from a
-  place just mentioned in passing. It's given your current recorded
+  current base is. It changes when extraction detects an explicit statement
+  that you've moved ("I'm in Ubud now"), never from a place just mentioned
+  in passing, or when the phone has slept two nights running somewhere far
+  from it, near a known town (see Where you were). It's given your current recorded
   location on every extraction call so it can tell an actual move apart
   from a place already correctly recorded. This applies immediately, no
   confirmation — low stakes, and easy to correct by just saying where you
@@ -358,7 +359,18 @@ With Overland on the iPhone posting to `/location/<HEALTH_INGEST_SECRET>`
 (setup in `docs/health-setup.md`), daylog keeps **visits**: stays of 10+
 minutes, named after a known place nearby. They show as a strip on the left
 edge of each calendar day, named ones go in the calendar feed, and chat can
-look them up. Raw points never reach the vault.
+look them up. Raw points never reach the vault. They also:
+
+- **time what you told**: an activity with an estimated time takes the
+  times of a stay at the spot it names, or at a known place of its sport's
+  kind (a paraglide at a fly site), after the watch and bookings;
+- **move your base**: two nights running in one spot 50+ km from it, near a
+  known town, and location.yaml follows (with a notification and Undo);
+- **give real travel times** between named places, which the morning brief
+  and chat use instead of guesses.
+
+An unnamed stay of half an hour or more can be named from that day on the
+calendar ("Name it"): it becomes a place and every stay there takes the name.
 
 ### Drafts you send yourself
 When you ask chat for a message to someone, or the brief has one worth

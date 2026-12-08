@@ -40,13 +40,15 @@ under tomorrow, shows from bedtime to 4am here and from 4am to waking there.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from daylog import booked, measures
 from daylog.disciplines import Graph
 from daylog.health import wall
+from daylog.places import AREA_KINDS
 
 CUTOFF = 4.0  # daily.DAY_CUTOFF_HOUR's default: the logical day starts here
 DAY_START = CUTOFF
@@ -263,6 +265,7 @@ def day_blocks(
     bookings: list[dict[str, Any]] | None = None,
     visits: list[dict[str, Any]] | None = None,
     place_names: dict[str, str] | None = None,
+    places: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[Block]:
     """The day's blocks, told, measured and booked.
 
@@ -274,7 +277,12 @@ def day_blocks(
     A told activity takes a watch workout's times first; failing that, a
     matching booking's, unless the user said the time (a said time wins over
     a booking, never over the watch). A booking nothing matches is drawn as
-    its own `booked` block: planned, not proof it happened."""
+    its own `booked` block: planned, not proof it happened.
+
+    Still unmatched and not said, a told activity takes the times of a phone
+    stay (`visits`) that fits it: at the place it names, or, naming none, at a
+    known place of the sport's kind (a paraglide at a fly site) — see
+    match_stays. `places` (the tree's nodes) is what tells the kinds apart."""
     items = [
         item
         for item in (frontmatter or {}).get("activities") or []
@@ -305,6 +313,10 @@ def day_blocks(
     matched.update(
         measures.match_workouts(open_units, [b for _, _, b in booked_records], graph, day)
     )
+    if visits:
+        nodes = {str(n["id"]): n for n in places or [] if n.get("id")}
+        still_open = [u for u in open_units if u[0] not in matched]
+        matched.update(match_stays(still_open, items, _on_day(visits, day), graph, nodes))
     nights = [n for r in files for n in r.get("sleep") or []]
     sleep = _sleep_blocks(day, nights)
     blocks = _journal_blocks(items, timed, matched, [(b.start, b.end) for b in sleep], day)
@@ -329,8 +341,8 @@ def day_blocks(
                 )
             )
     _lay_out_lanes(blocks)
-    places = _place_blocks(day, visits or [], frontmatter, place_names)
-    return blocks + sleep + _screen_blocks(day, files) + places
+    strip = _place_blocks(day, visits or [], frontmatter, place_names)
+    return blocks + sleep + _screen_blocks(day, files) + strip
 
 
 # A meal's rough window, hours on the day's axis, by what the journal says.
@@ -448,6 +460,108 @@ def _place_blocks(
     return out
 
 
+# The kinds of place a sport happens at (by discipline id, matched through the
+# graph's lineage, so a tow-foil session counts as foil): a phone stay at one
+# can time it.
+STAY_KINDS: dict[str, tuple[str, ...]] = {
+    "surf": ("surf_spot", "wave_pool"),
+    "foil": ("surf_spot", "wind_spot", "wave_pool"),
+    "kite": ("wind_spot",),
+    "diving": ("dive_site",),
+    "paraglide": ("fly_site",),
+    "speedfly": ("fly_site",),
+    "paramotor": ("fly_site",),
+    "hike": ("hike", "viewpoint"),
+}
+# A stay longer than this is a base (where you slept), not a session.
+MAX_STAY_HOURS = 10.0
+STAY_MATCH_RADIUS_M = 250.0  # location_feed.PLACE_RADIUS_M
+
+
+def _place_kinds_for(graph: Graph | None, activity_type: str) -> set[str]:
+    ids = {activity_type.strip().lower()}
+    resolved = graph.resolve(activity_type) if graph else None
+    if graph and resolved:
+        ids |= graph.lineage(resolved)
+    return {kind for i in ids for kind in STAY_KINDS.get(i, ())}
+
+
+def _near(node: Mapping[str, Any], visit: Mapping[str, Any]) -> bool:
+    from daylog.location_feed import distance_m
+
+    coords = [node.get("lat"), node.get("lon"), visit.get("lat"), visit.get("lon")]
+    if not all(isinstance(x, int | float) for x in coords):
+        return False
+    return distance_m(*[float(x) for x in coords]) <= STAY_MATCH_RADIUS_M  # type: ignore[arg-type]
+
+
+def match_stays(
+    units: list[tuple[int, str, float | None, float]],
+    items: list[dict[str, Any]],
+    stays: list[tuple[float, float, dict[str, Any]]],
+    graph: Graph | None,
+    nodes: Mapping[str, Mapping[str, Any]],
+) -> dict[int, dict[str, Any]]:
+    """{unit: stay record} for told activities a phone stay can time.
+
+    A stay fits an activity that names a spot when it's at that spot (named
+    after it, or within ~250 m of its coordinates); one that names no spot (or
+    only a town) when it's at a known place of the sport's kind. Near the
+    estimated time (within MATCH_WINDOW_HOURS) if there is one; nearest wins,
+    then the longer stay. Each stay times one activity. The block starts when
+    the stay did and lasts the hours told, never past the stay's end."""
+    out: dict[int, dict[str, Any]] = {}
+    taken: set[int] = set()
+    for unit, a_type, at, length in units:
+        item = items[unit // 100]
+        pid = str(item.get("place") or "")
+        spot = nodes.get(pid) if pid else None
+        if spot is not None and spot.get("kind") in AREA_KINDS:
+            spot, pid = None, ""
+        kinds = _place_kinds_for(graph, a_type) if not pid else set()
+        best: tuple[tuple[float, float], int] | None = None
+        for k, (s, e, visit) in enumerate(stays):
+            if k in taken or e - s > MAX_STAY_HOURS:
+                continue
+            at_place = str(visit.get("place") or "")
+            if pid:
+                fits = at_place == pid or (not at_place and spot is not None and _near(spot, visit))
+            else:
+                fits = bool(at_place) and nodes.get(at_place, {}).get("kind") in kinds
+            if not fits:
+                continue
+            gap = 0.0 if at is None else max(0.0, max(at, s) - min(at + length, e))
+            if gap > measures.MATCH_WINDOW_HOURS:
+                continue
+            score = (gap, -(e - s))
+            if best is None or score < best[0]:
+                best = (score, k)
+        if best is None:
+            continue
+        taken.add(best[1])
+        _, _, visit = stays[best[1]]
+        told = None if item.get("sessions") else _number(item.get("hours"))
+        out[unit] = _stay_record(visit, told)
+    return out
+
+
+def _stay_record(visit: Mapping[str, Any], hours: float | None) -> dict[str, Any]:
+    start, end = wall(visit.get("start")), wall(visit.get("end"))
+    assert start is not None and end is not None  # _on_day kept only readable stays
+    if hours and start + timedelta(hours=hours) < end:
+        end_stamp = (start + timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
+    else:
+        end_stamp = str(visit.get("end"))
+    return {
+        "start": visit.get("start"),
+        "end": end_stamp,
+        "_stay": True,
+        "place": visit.get("place"),
+        "name": visit.get("name"),
+        "stay": f"{start:%H:%M}–{end:%H:%M}",
+    }
+
+
 def _booking_facts(b: dict[str, Any]) -> dict[str, Any]:
     return {k: b[k] for k in ("title", "place", "source") if b.get(k)}
 
@@ -455,7 +569,11 @@ def _booking_facts(b: dict[str, Any]) -> dict[str, Any]:
 def _matched_block(
     kind: str, detail: str, start: float, end: float, w: dict[str, Any], session: str = ""
 ) -> Block:
-    """A told activity drawn at a workout's (measured) or a booking's times."""
+    """A told activity drawn at a workout's (measured), a phone stay's
+    (measured) or a booking's times."""
+    if w.get("_stay"):
+        facts = {k: w[k] for k in ("place", "name", "stay") if w.get(k)}
+        return Block(kind, detail, start, end, MEASURED, session, source="phone", facts=facts)
     if w.get("_booked"):
         return Block(
             kind, detail, start, end, BOOKED, session, source="email", facts=_booking_facts(w)

@@ -151,6 +151,7 @@ def generate_brief(
     disciplines: str | None = None,
     measured: str | None = None,
     bookings: str | None = None,
+    travel: str | None = None,
     client: anthropic.Anthropic | None = None,
 ) -> str:
     client = client or anthropic.Anthropic()
@@ -206,6 +207,11 @@ def generate_brief(
     if bookings:
         user_content += (
             f"\n\nBooked (from confirmation emails, read by the research routine):\n{bookings}"
+        )
+    if travel:
+        user_content += (
+            "\n\nTravel times between their places (measured by their phone, door to door; "
+            f"use these, not guesses, when timing the day):\n{travel}"
         )
     if measured:
         user_content += (

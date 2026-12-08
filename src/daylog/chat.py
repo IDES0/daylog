@@ -213,6 +213,14 @@ TOOLS: list[ToolParam] = [
         ["date", "field", "action", "summary"],
     ),
     _tool(
+        "get_travel_times",
+        "How long trips between the user's named places really take, measured from their "
+        "phone (median minutes, door to door, either direction) over the last `days` "
+        "(default 60). Use for timing plans; an unnamed spot has no times until named.",
+        {"days": {"type": "integer"}},
+        [],
+    ),
+    _tool(
         "propose_note_move",
         "Move one note to the day it was really about, when the user says it was filed on "
         "the wrong day. Use this, not propose_journal_edit, for a misfiled note: the note's "
@@ -455,6 +463,14 @@ class Tools:
             return "Nothing measured in that range (no watch, phone or computer data came in)."
         drift = health_stats.baselines(rows)
         return "\n\n".join(days) + "\n\n7 days vs 28-day usual: " + json.dumps(drift)
+
+    def t_get_travel_times(self, days: int = 60) -> str:
+        span = max(1, min(int(days), 365))
+        text = location_feed.travel_text(self.v, self.today, span, limit=30)
+        return text or (
+            "No measured trips between named places yet: the phone's stays need names "
+            "(the user can name one from a day on the calendar)."
+        )
 
     def t_get_trail(self, start: str, end: str) -> str:
         s, e = self._range(start, end)

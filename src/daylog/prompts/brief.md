@@ -81,6 +81,11 @@ found in their email (a surf session, a flight, a tour, a table). Today's go
 first in the day's plan, with their times, and conditions or plans should
 fit around them; don't re-announce tomorrow's unless it changes today.
 
+If a "Travel times" section is present, those are how long the trips between
+their usual places really take, from their phone. When the day's plan has
+them going somewhere (a launch, a break, a session), use them for when to
+leave; never invent a drive time one of them covers.
+
 If a "Measured by their own devices" section is present (sleep, resting
 heart rate and HRV against their own 28-day usual, yesterday's workouts,
 steps and screen time), use it at most for one line, and only when it

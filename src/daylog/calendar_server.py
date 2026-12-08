@@ -62,9 +62,8 @@ def _day_blocks_events(vault: Vault, journal_entries: list[Any]) -> list[dict[st
     measured = health.read_days(vault, start, today + timedelta(days=1))
     bookings = booked.read(vault, start, today)
     places = location_feed.read_days(vault, start, today + timedelta(days=1))
-    names = {
-        str(n["id"]): str(n.get("name") or n["id"]) for n in vault.read_places() if n.get("id")
-    }
+    place_nodes = vault.read_places()
+    names = {str(n["id"]): str(n.get("name") or n["id"]) for n in place_nodes if n.get("id")}
     graph = Graph(vault.read_disciplines())
     events: list[dict[str, Any]] = []
     for day in sorted(
@@ -85,6 +84,7 @@ def _day_blocks_events(vault: Vault, journal_entries: list[Any]) -> list[dict[st
             bookings.get(day),
             places.get(day, []) + places.get(day + timedelta(days=1), []),
             names,
+            place_nodes,
         )
         events += calendar_feed.block_events(day, blocks, tz())
     nights = [n for d, rec in measured.items() if d <= today for n in rec.get("sleep") or []]
