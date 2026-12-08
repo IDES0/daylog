@@ -278,6 +278,7 @@ def test_a_sessions_goal_is_counted_from_the_journal() -> None:
     goals_data = [
         {"id": "surf", "discipline": "surf", "metric": "sessions", "progress": 3, "baseline": 10},
         {"id": "fly", "discipline": "paraglide", "metric": "flights", "progress": 4},
+        {"id": "dive", "discipline": "paraglide", "metric": "minutes", "progress": 9},
         {"id": "jobs", "metric": "applications_sent", "progress": 85},
     ]
     days = {
@@ -285,7 +286,7 @@ def test_a_sessions_goal_is_counted_from_the_journal() -> None:
         date(2026, 11, 3): {"activities": [{"type": "surfing"}, {"type": "surf"}]},
     }
     live = disciplines.count_goals(graph, goals_data, days)
-    assert [g["progress"] for g in live] == [13, 4, 85]
+    assert [g["progress"] for g in live] == [13, 0, 9, 85]  # flights count too
     assert goals_data[0]["progress"] == 3
     # A note's +1 doesn't double-count a counted goal; other goals still move.
     applied = goals_mod.apply_progress(
@@ -459,3 +460,33 @@ def test_each_timed_session_counts_once() -> None:
     by_node = disciplines.totals(graph, days)
     assert by_node["surf"].sessions == 4 and by_node["water"].sessions == 4
     assert by_node["surf"].hours == 5
+
+
+def test_training_counts_apart_from_sessions_and_never_toward_a_goal() -> None:
+    graph = Graph(
+        {
+            "air": {"name": "Air"},
+            "paraglide": {"name": "Paragliding", "parents": ["air"], "status": "active"},
+        }
+    )
+    days: dict[date, dict[str, Any]] = {
+        date(2026, 12, 3): {
+            "activities": [
+                {"type": "paraglide", "training": "tandem"},
+                {"type": "paraglide", "training": "ground", "hours": 1.5},
+            ]
+        },
+        date(2026, 12, 4): {
+            "activities": [{"type": "paraglide", "training": "ground"}, {"type": "paraglide"}]
+        },
+    }
+    t = disciplines.totals(graph, days)["paraglide"]
+    assert (t.sessions, t.training, t.training_hours) == (1, 3, 1.5)
+    goals_data = [{"id": "p2", "discipline": "paraglide", "metric": "flights", "baseline": 0}]
+    [goal] = disciplines.count_goals(graph, goals_data, days)
+    assert goal["progress"] == 1
+    # A note's +1 for ground school alone is dropped: no real flight that day.
+    kept, dropped = disciplines.fitting_progress(
+        graph, goals_data, days[date(2026, 12, 3)]["activities"], [{"goal_id": "p2", "delta": 1}]
+    )
+    assert (kept, dropped) == ([], [{"goal_id": "p2", "delta": 1}])

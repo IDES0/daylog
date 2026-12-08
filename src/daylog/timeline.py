@@ -288,6 +288,10 @@ def day_blocks(
         for item in (frontmatter or {}).get("activities") or []
         if isinstance(item, dict) and item.get("type") not in OFF_CALENDAR
     ]
+    if day is not None and visits and _on_day(visits, day):
+        # The phone drew the day's moves on the place strip: a drive told
+        # without a stated time would only sit beside it as a second guess.
+        items = [i for i in items if not (i.get("type") == "travel" and i.get("time") != SAID)]
     timed = [_timed(item) for item in items]
     files = [r for r in (records, next_records) if r]
     if day is None or not (files or bookings or visits):
@@ -305,7 +309,13 @@ def day_blocks(
             units += [(i * 100 + j, kind, s, e - s) for j, (s, e, _) in enumerate(pieces)]
         else:
             units.append((i * 100 + 99, kind, None, _number(item.get("hours")) or DEFAULT_HOURS))
-    matched = measures.match_workouts(units, [w for _, _, w in workouts], graph, day)
+    # Ground school, theory and dry drills record no workout of their own.
+    grounded = {
+        u[0]
+        for u in units
+        if str(items[u[0] // 100].get("training") or "").lower() in ("ground", "theory", "drill")
+    }
+    matched = measures.match_workouts(units, [w for _, _, w in workouts], graph, day, grounded)
     booked_records = _on_day(booked.as_records(day, bookings or []), day)
     open_units = [
         u for u in units if u[0] not in matched and items[u[0] // 100].get("time") != SAID
@@ -316,7 +326,7 @@ def day_blocks(
     if visits:
         nodes = {str(n["id"]): n for n in places or [] if n.get("id")}
         still_open = [u for u in open_units if u[0] not in matched]
-        matched.update(match_stays(still_open, items, _on_day(visits, day), graph, nodes))
+        matched.update(match_stays(still_open, items, stays(day, visits), graph, nodes))
     nights = [n for r in files for n in r.get("sleep") or []]
     sleep = _sleep_blocks(day, nights)
     blocks = _journal_blocks(items, timed, matched, [(b.start, b.end) for b in sleep], day)
@@ -358,7 +368,8 @@ MEAL_WINDOWS: dict[str, tuple[float, float]] = {
     "late night": (21, 28),
 }
 MIN_TRAVEL_HOURS = 5 / 60
-MAX_TRAVEL_HOURS = 6.0
+# A longer gap between stays is the phone not knowing, not one long drive.
+MAX_TRAVEL_HOURS = 3.0
 MIN_TRAVEL_M = 300.0
 
 
@@ -410,6 +421,45 @@ def best_note_place(
     return name, pid
 
 
+MERGE_GAP_HOURS = 20 / 60  # back-to-back stays this close at one spot are one stay
+SAME_SPOT_M = 200.0
+NIGHT_STAY_HOURS = 3.0  # a stay running past midnight this long is where you slept
+SHORT_STOP_HOURS = 20 / 60  # an unnamed stop shorter than this folds into the trip
+REJOIN_GAP_HOURS = 1.0
+
+
+def _close(a: Mapping[str, Any], b: Mapping[str, Any], metres: float) -> bool:
+    from daylog.location_feed import distance_m
+
+    coords = [a.get("lat"), a.get("lon"), b.get("lat"), b.get("lon")]
+    if not all(isinstance(x, int | float) for x in coords):
+        return False
+    return distance_m(*[float(x) for x in coords]) <= metres  # type: ignore[arg-type]
+
+
+def stays(day: date, visits: list[dict[str, Any]]) -> list[tuple[float, float, dict[str, Any]]]:
+    """The day's stays, back-to-back ones at the same spot joined: the stay
+    split at midnight, or broken by a GPS blip, is one stay. A named stay
+    keeps its name when joined to an unnamed one there."""
+    return _join(sorted(_on_day(visits, day), key=lambda t: t[0]), MERGE_GAP_HOURS)
+
+
+def _join(
+    found: list[tuple[float, float, dict[str, Any]]], gap: float
+) -> list[tuple[float, float, dict[str, Any]]]:
+    """Consecutive stays at one spot no more than `gap` hours apart, as one."""
+    out: list[tuple[float, float, dict[str, Any]]] = []
+    for start, end, v in found:
+        if out:
+            p_start, p_end, p = out[-1]
+            same_place = p.get("place") == v.get("place") or not (p.get("place") and v.get("place"))
+            if start - p_end <= gap and same_place and _close(p, v, SAME_SPOT_M):
+                out[-1] = (p_start, max(p_end, end), p if p.get("place") else v)
+                continue
+        out.append((start, end, v))
+    return out
+
+
 def _place_blocks(
     day: date,
     visits: list[dict[str, Any]],
@@ -418,20 +468,43 @@ def _place_blocks(
 ) -> list[Block]:
     """Where the phone says the user was (location_feed.py), as a strip at the
     column's left edge, with the trips between stops. `visits` covers `day`'s
-    date and the one after. An unnamed stay that lines up with a place the
-    notes name is labelled after it, with `guess` in its facts."""
+    date and the one after. A place the notes name labels the one unnamed
+    stay that lines up with it best (`guess` in its facts), never the night's
+    bed, so a dinner spot isn't stamped on every evening stop."""
     from daylog.location_feed import distance_m
 
     candidates = note_places(frontmatter, names)
+    day_stays = stays(day, visits)
+    # A short unnamed stop between two others (a red light, fuel, a pickup) is
+    # part of the trip around it, not a place of its own.
+    day_stays = [
+        t
+        for k, t in enumerate(day_stays)
+        if t[2].get("name") or t[1] - t[0] >= SHORT_STOP_HOURS or k in (0, len(day_stays) - 1)
+    ]
+    # Back at the same spot within the hour (a lunch run): still one stay.
+    day_stays = _join(day_stays, REJOIN_GAP_HOURS)
+    best: dict[str, tuple[float, int, str | None]] = {}
+    for k, (start, end, v) in enumerate(day_stays):
+        if v.get("name") or (end > 24 and end - start >= NIGHT_STAY_HOURS):
+            continue
+        for c_start, c_end, c_name, c_pid in candidates:
+            overlap = min(end, c_end) - max(start, c_start)
+            if overlap >= 0.25 and (c_name not in best or overlap > best[c_name][0]):
+                best[c_name] = (overlap, k, c_pid)
+    guessed = {k: (name, pid) for name, (_, k, pid) in best.items()}
+
     out: list[Block] = []
     previous: tuple[float, dict[str, Any], str] | None = None
-    for start, end, v in sorted(_on_day(visits, day), key=lambda t: t[0]):
-        facts: dict[str, Any] = {k: v[k] for k in ("place", "lat", "lon") if v.get(k) is not None}
+    for k, (start, end, v) in enumerate(day_stays):
+        facts: dict[str, Any] = {
+            k2: v[k2] for k2 in ("place", "lat", "lon") if v.get(k2) is not None
+        }
         name = str(v.get("name") or "")
-        if not name and (guess := best_note_place(start, end, candidates)):
-            name, facts["guess"] = guess[0], True
-            if guess[1]:
-                facts["noted_place"] = guess[1]
+        if not name and k in guessed:
+            name, facts["guess"] = guessed[k][0], True
+            if guessed[k][1]:
+                facts["noted_place"] = guessed[k][1]
         if previous is not None:
             p_end, p_visit, _ = previous
             gap = start - p_end
@@ -602,9 +675,12 @@ def _journal_blocks(
         ]
     taken = [(s, e) for pieces in timed for s, e, _ in pieces] + asleep
     blocks: list[Block] = []
+    marks: list[tuple[int, str]] = []
     cursor: float | None = None  # where the thing told before ended
     for i, (item, pieces) in enumerate(zip(items, timed, strict=True)):
         kind, detail = str(item.get("type", "?")), str(item.get("detail") or "")
+        # Where this activity's blocks start, to mark training on them after.
+        marks.append((len(blocks), str(item.get("training") or "").strip().lower()))
         if pieces:
             when = _time_kind(item)
             for j, (start, end, label) in enumerate(pieces):
@@ -639,6 +715,11 @@ def _journal_blocks(
         blocks.append(Block(kind, detail, start, end, GUESSED))
         taken.append((start, end))
         cursor = end
+    for k, (first, practice) in enumerate(marks):
+        last = marks[k + 1][0] if k + 1 < len(marks) else len(blocks)
+        if practice:
+            for b in blocks[first:last]:
+                b.facts = {**b.facts, "training": practice}
     return blocks
 
 

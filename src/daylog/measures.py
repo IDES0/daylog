@@ -29,6 +29,9 @@ SCREEN_GAP = timedelta(minutes=10)
 SCREEN_MIN_BLOCK = timedelta(minutes=10)
 # A workout and a told activity this far apart in time aren't the same thing.
 MATCH_WINDOW_HOURS = 2.0
+# A generic workout ("Other") may be a told sport this far from its told time.
+GENERIC_WIDE_HOURS = 5.0
+GENERIC_MIN_HOURS = 5 / 60  # shorter is a blip, not a session
 
 # Apple's workout names -> the words a journal would use for the same thing.
 # Matched through the discipline graph, so "Surfing" fits a `surf` activity
@@ -278,6 +281,7 @@ def match_workouts(
     workouts: list[dict[str, Any]],
     graph: Graph | None,
     day: date,
+    grounded: set[int] | None = None,
 ) -> dict[int, dict[str, Any]]:
     """{activity index: workout} for the day.
 
@@ -286,6 +290,12 @@ def match_workouts(
     MATCH_WINDOW_HOURS when the activity has an estimated time); a generic
     workout ("Other", "Water Sports") only to a sport activity overlapping it.
     Each pairs at most once.
+
+    A generic workout still unpaired then goes to the nearest unpaired sport
+    activity within GENERIC_WIDE_HOURS, unless that activity is in `grounded`
+    (ground school, theory, dry drills: no workout to record): a paragliding
+    flight has no Apple name, so the watch logs it as "Other", while the
+    told time is often hours off ("later that day").
     """
     taken: set[int] = set()
     out: dict[int, dict[str, Any]] = {}
@@ -315,4 +325,22 @@ def match_workouts(
         if best is not None:
             taken.add(best[1])
             out[best[1]] = w
+    used = {id(w) for w in out.values()}
+    for w0, w1, w in sorted(timed, key=lambda t: t[0]):
+        kind = str(w.get("kind") or "").strip().lower()
+        if id(w) in used or kind not in GENERIC_WORKOUTS or w1 - w0 < GENERIC_MIN_HOURS:
+            continue
+        wide: tuple[float, int] | None = None
+        for index, a_type, at, hours in activities:
+            if index in taken or index in (grounded or set()):
+                continue
+            if not (graph and graph.resolve(a_type)):
+                continue
+            gap = 0.0 if at is None else _gap_hours(at, at + hours, w0, w1)
+            if gap <= GENERIC_WIDE_HOURS and (wide is None or gap < wide[0]):
+                wide = (gap, index)
+        if wide is not None:
+            taken.add(wide[1])
+            out[wide[1]] = w
+            used.add(id(w))
     return out
