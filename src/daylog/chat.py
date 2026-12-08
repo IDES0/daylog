@@ -31,6 +31,7 @@ from daylog import (
     edits,
     goals,
     health_stats,
+    journal_move,
     llm,
     location_feed,
     measures,
@@ -212,6 +213,21 @@ TOOLS: list[ToolParam] = [
         ["date", "field", "action", "summary"],
     ),
     _tool(
+        "propose_note_move",
+        "Move one note to the day it was really about, when the user says it was filed on "
+        "the wrong day. Use this, not propose_journal_edit, for a misfiled note: the note's "
+        "words move and both days' facts are rebuilt from their notes. get_journal lists "
+        "each day's notes as [index] HH:MM; pass that index and heading.",
+        {
+            "date": {"type": "string", "description": "The day the note is on now."},
+            "index": {"type": "integer", "description": "0-based note index from get_journal."},
+            "heading": {"type": "string", "description": "That note's HH:MM heading."},
+            "to": {"type": "string", "description": "The day it belongs to (YYYY-MM-DD)."},
+            "summary": {"type": "string"},
+        },
+        ["date", "index", "to", "summary"],
+    ),
+    _tool(
         "propose_location_edit",
         "Fix where the user was based: add a stay, or update/remove one by its 0-based "
         "index in the trail (get_trail). Dates are ISO; `to` empty means still there.",
@@ -371,7 +387,14 @@ class Tools:
         blocks = []
         for d, entry in sorted(entries.items()):
             fm = {k: v for k, v in entry.frontmatter.items() if k != "date"}
-            blocks.append(f"## {d.isoformat()}\n{entry.summary}\n{json.dumps(fm, default=str)}")
+            told = "\n".join(
+                f"[{i}] {n.heading or '(no time)'} {n.text[:100]}"
+                for i, n in enumerate(journal_move.notes(entry))
+            )
+            blocks.append(
+                f"## {d.isoformat()}\n{entry.summary}\n{json.dumps(fm, default=str)}"
+                f"\nNotes:\n{told}"
+            )
         return "\n\n".join(blocks)
 
     def t_search_journal(self, query: str, limit: int = 12) -> str:
@@ -552,6 +575,9 @@ class Tools:
     def t_propose_journal_edit(self, **change: Any) -> str:
         return self._propose("journal", change)
 
+    def t_propose_note_move(self, **change: Any) -> str:
+        return self._propose("move_note", change)
+
     def t_propose_location_edit(self, **change: Any) -> str:
         return self._propose("location", change)
 
@@ -653,6 +679,8 @@ def edits_preview(v: Vault, kind: str, change: dict[str, Any], today: date) -> s
             raise edits.EditError(f"no journal entry for {day}")
         known = {n["id"] for n in v.read_places()}
         return edits.edit_journal(copy.deepcopy(entry.frontmatter), change, known)
+    if kind == "move_note":
+        return note_move_plan(v, change, today).label
     if kind == "location":
         return edits.edit_location(copy.deepcopy(list(v.read_location())), change)
     if kind == "goal":
@@ -660,6 +688,25 @@ def edits_preview(v: Vault, kind: str, change: dict[str, Any], today: date) -> s
     if kind == "focus":
         return edits.edit_focus(copy.deepcopy(v.read_profile() or {}), change)
     raise edits.EditError(f"unknown edit kind {kind!r}")
+
+
+def note_move_plan(v: Vault, change: dict[str, Any], today: date) -> journal_move.Plan:
+    """Check a proposed note move against the vault now; raises EditError."""
+    try:
+        source = date.fromisoformat(str(change.get("date")))
+        target = date.fromisoformat(str(change.get("to")))
+    except ValueError as exc:
+        raise edits.EditError("dates must be YYYY-MM-DD") from exc
+    if target > today:
+        raise edits.EditError("can't move a note to a day that hasn't happened yet")
+    index = change.get("index")
+    if not isinstance(index, int) or isinstance(index, bool):
+        raise edits.EditError("index must be the note's 0-based number")
+    heading = change.get("heading")
+    try:
+        return journal_move.check(v, source, index, str(heading) if heading else None, target)
+    except journal_move.MoveError as exc:
+        raise edits.EditError(str(exc)) from exc
 
 
 def linked_days(v: Vault, place_id: str, today: date) -> list[date]:

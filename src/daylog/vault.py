@@ -132,6 +132,13 @@ def _merge_frontmatter(
     return merged
 
 
+def merge_frontmatter(
+    existing: dict[str, Any], new: dict[str, Any], entry_date: date
+) -> dict[str, Any]:
+    """A day's facts with another note's added, as when a second note arrives."""
+    return _merge_frontmatter(existing, new, entry_date)
+
+
 _SPOOL_ID = re.compile(r"[0-9a-f]{16}")
 
 
@@ -642,6 +649,30 @@ class Vault:
         self._commit(target, message=commit_message)
         self._push()
         return target
+
+    def replace_journal_entries(
+        self,
+        days: dict[date, tuple[dict[str, Any], str, str] | None],
+        commit_message: str,
+    ) -> None:
+        """Write whole entries — (frontmatter, transcript, summary) — or remove
+        one (None), all in one commit. Used to move a note between days, so a
+        failure never leaves it on both days or on neither."""
+        paths: list[Path] = []
+        for entry_date, parts in days.items():
+            target = self.journal_path(entry_date)
+            if parts is None:
+                target.unlink(missing_ok=True)
+            else:
+                frontmatter, transcript, summary = parts
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(
+                    self._render_journal({**frontmatter, "date": entry_date}, transcript, summary),
+                    encoding="utf-8",
+                )
+            paths.append(target)
+        self._commit(*paths, message=commit_message)
+        self._push()
 
     def _render_journal(self, frontmatter: dict[str, Any], transcript: str, summary: str) -> str:
         ordered = {
