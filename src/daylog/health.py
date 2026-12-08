@@ -610,8 +610,9 @@ def _add_heart_series(batch: Batch, entries: list[Any]) -> bool:
     """Heart rate through the day, when the export sends it finer than an
     hour (time grouping Minutes, or raw readings): kept per 5 minutes in the day
     file as {at, avg, min, max}, for the line on the day view. The day's
-    min / avg / max keep coming from the Day-grouped export, so a day of
-    workout-dense readings doesn't skew the average. False when the export
+    min / avg / max are then worked out from the stored slots when the post
+    is saved (heart_numbers), not from this post's raw readings, which a
+    workout's dense sampling would skew. False when the export
     is one reading per day: the daily numbers are read as before."""
     per_day: dict[date, int] = defaultdict(int)
     between_hours = False
@@ -649,6 +650,22 @@ def _add_heart_series(batch: Batch, entries: list[Any]) -> bool:
             },
         )
     return True
+
+
+def heart_numbers(slots: list[dict[str, Any]]) -> dict[str, float]:
+    """A day's heart_rate_min / _avg / _max from its stored 5-minute slots
+    (the whole day so far, not one post's share). The average is over slots,
+    so a workout's dense readings count for their minutes, not their number."""
+    avgs = [float(r["avg"]) for r in slots if isinstance(r.get("avg"), int | float)]
+    if not avgs:
+        return {}
+    lows = [float(r.get("min", r["avg"])) for r in slots if isinstance(r.get("avg"), int | float)]
+    highs = [float(r.get("max", r["avg"])) for r in slots if isinstance(r.get("avg"), int | float)]
+    return {
+        "heart_rate_min": round(min(lows), 2),
+        "heart_rate_avg": round(sum(avgs) / len(avgs), 2),
+        "heart_rate_max": round(max(highs), 2),
+    }
 
 
 def parse_export(data: dict[str, Any], today: date | None = None) -> Batch:
@@ -845,20 +862,23 @@ def ingest(vault: Vault, body: bytes, today: date) -> str:
         return f"nothing new to save{note}"
     with _LOCK:
         files: dict[str, Any] = {}
-        if batch.daily:
+        daily = {d: dict(v) for d, v in batch.daily.items()}
+        for day, records in sorted(batch.days.items()):
+            current = vault.read_yaml(day_file(day), {})
+            merged = merge_records(current, records)
+            if merged != merge_records(current, {}):
+                files[day_file(day)] = merged
+            if records.get("heart") and merged.get("heart"):
+                daily.setdefault(day, {}).update(heart_numbers(merged["heart"]))
+        if daily:
             current = vault.read_yaml(FILE, {})
-            stored = merge_days(current, dict(batch.daily))
+            stored = merge_days(current, daily)
             if stored != {str(k): dict(v) for k, v in dict(current or {}).items()}:
                 files[FILE] = stored
         if batch.units:
             units = dict(vault.read_yaml(UNITS_FILE, {}) or {})
             if any(units.get(k) != v for k, v in batch.units.items()):
                 files[UNITS_FILE] = dict(sorted({**units, **batch.units}.items()))
-        for day, records in sorted(batch.days.items()):
-            current = vault.read_yaml(day_file(day), {})
-            merged = merge_records(current, records)
-            if merged != merge_records(current, {}):
-                files[day_file(day)] = merged
         all_days = sorted({*batch.daily, *batch.days})
         span = all_days[0].isoformat() + (
             f"..{all_days[-1].isoformat()}" if len(all_days) > 1 else ""

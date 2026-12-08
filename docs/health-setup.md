@@ -50,8 +50,9 @@ review and chat read the same numbers.
    REST API automation, same URL, JSON, version 2, Data type *Health
    Metrics* with **only Heart Rate** picked, Aggregation / time grouping
    **Minutes**, Date range **Today**, every hour. Readings are kept per 5
-   minutes in the day's file; the day's low / average / high keep coming
-   from the Day-grouped automation above. To fill past days, run it once as
+   minutes in the day's file, and the day's low / average / high are
+   worked out from them. Switching the metrics automation above to
+   Minutes instead works too (sums and averages come out the same). To fill past days, run it once as
    a Manual Export (Heart Rate only, Minutes) from a start date.
 5. Backfill: **Manual Export** with a start date as far back as you like,
    to the same URL, once for metrics and once for workouts. It is safe to
