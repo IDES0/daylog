@@ -285,3 +285,101 @@ def test_real_watch_quirks_blips_split_sessions_and_apple_names() -> None:
     assert (block.kind, block.time, block.start) == ("surf", "measured", 9 + 54.5 / 60)
     assert measures.same_sport(_graph(), "surf", "Surfing Sports")
     assert measures.same_sport(None, "paddle", "Paddle Sports")
+
+
+# -- phone stays time told activities ---------------------------------------------------
+
+FLY_DAY = date(2026, 12, 3)
+PLACES: list[dict[str, Any]] = [
+    {"id": "lakeside", "name": "Lakeside", "kind": "town"},
+    {
+        "id": "high-launch",
+        "name": "High Launch",
+        "kind": "fly_site",
+        "lat": 45.0616,
+        "lon": -110.0910,
+    },
+    {"id": "school", "name": "Fly school", "kind": "venue", "lat": 45.0387, "lon": -110.0988},
+]
+
+
+def _stay(start: str, end: str, lat: float, lon: float, **extra: object) -> dict[str, Any]:
+    return {
+        "start": f"2026-12-03 {start}:00 -0600",
+        "end": f"2026-12-03 {end}:00 -0600",
+        "lat": lat,
+        "lon": lon,
+        **extra,
+    }
+
+
+STAYS = [
+    _stay("00:00", "08:37", 45.1854, -110.1275),  # the night in town: a base, never a session
+    _stay("09:46", "11:22", 45.062, -110.0904, place="high-launch", name="High Launch"),
+    _stay("11:48", "15:45", 45.0387, -110.0988),
+    _stay("16:14", "16:24", 45.062, -110.0905, place="high-launch", name="High Launch"),
+]
+
+
+def _fly_graph() -> Graph:
+    return Graph(
+        {
+            "air": {"name": "Air"},
+            "paraglide": {"name": "Paragliding", "parents": ["air"], "status": "active"},
+        }
+    )
+
+
+def test_an_estimated_session_takes_a_fitting_stays_times() -> None:
+    fm = {"activities": [{"type": "paraglide", "at": "10:00", "hours": 1, "detail": "launches"}]}
+    [fly] = by_layer(
+        timeline.day_blocks(fm, None, None, _fly_graph(), FLY_DAY, None, STAYS, None, PLACES),
+        "activity",
+    )
+    assert (fly.time, fly.source, fly.facts["name"]) == ("measured", "phone", "High Launch")
+    # Starts when the stay did; lasts the hour told, inside the 09:46–11:22 stay.
+    assert (fly.start, fly.end) == (9 + 46 / 60, 10 + 46 / 60)
+    assert fly.facts["stay"] == "09:46–11:22"
+
+
+def test_a_session_naming_its_spot_takes_that_spots_stay_even_unnamed() -> None:
+    fm = {"activities": [{"type": "ground handling", "place": "school", "at": "13:00"}]}
+    [act] = by_layer(
+        timeline.day_blocks(fm, None, None, _fly_graph(), FLY_DAY, None, STAYS, None, PLACES),
+        "activity",
+    )
+    assert (act.time, act.source, act.start) == ("measured", "phone", 11 + 48 / 60)
+    assert act.end == 15.75  # no hours told: the whole stay
+
+
+def test_a_said_time_far_off_times_and_unknown_kinds_keep_their_own_times() -> None:
+    def blocks(fm: dict[str, Any]) -> list[timeline.Block]:
+        return by_layer(
+            timeline.day_blocks(fm, None, None, _fly_graph(), FLY_DAY, None, STAYS, None, PLACES),
+            "activity",
+        )
+
+    [said] = blocks({"activities": [{"type": "paraglide", "at": "10:30", "time": "said"}]})
+    assert (said.time, said.start) == ("said", 10.5)
+    [far] = blocks({"activities": [{"type": "paraglide", "at": "20:00"}]})
+    assert far.time == "estimated"
+    # A lunch has no place kind: a stay alone never times it.
+    [other] = blocks({"activities": [{"type": "lunch break", "at": "12:00"}]})
+    assert other.time == "estimated"
+
+
+def test_the_watch_still_wins_over_a_stay() -> None:
+    fm = {"activities": [{"type": "paraglide", "at": "10:00"}]}
+    workout = {
+        "id": "p",
+        "kind": "Paragliding",
+        "start": "2026-12-03 10:05:00 -0600",
+        "end": "2026-12-03 10:35:00 -0600",
+    }
+    [fly] = by_layer(
+        timeline.day_blocks(
+            fm, {"workouts": [workout]}, None, _fly_graph(), FLY_DAY, None, STAYS, None, PLACES
+        ),
+        "activity",
+    )
+    assert fly.source == "watch"

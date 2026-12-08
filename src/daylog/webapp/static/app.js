@@ -821,6 +821,7 @@ function blkFacts(b) {
     : b.detail ? "where your phone was" : (f.lat != null ? `near ${num(f.lat, 3)}, ${num(f.lon, 3)}` : "");
   if (b.time === "booked") return ["booked", f.title && f.title !== b.detail ? f.title : "", f.place || "", f.source || ""].filter(Boolean).join(" · ");
   if (b.time !== "measured") return "";
+  if (b.source === "phone") return ["timed by your phone", f.name ? `at ${f.name}` : "", f.stay ? `there ${f.stay}` : ""].filter(Boolean).join(" · ");
   return [f.kind && words(f.kind).toLowerCase() !== words(b.label).toLowerCase() ? `watch: ${f.kind}` : "watch",
     f.hr_avg ? `${f.hr_avg} bpm avg` : "", f.hr_max ? `max ${f.hr_max}` : "",
     f.kcal ? `${f.kcal} kcal` : "", f.distance_km ? `${num(f.distance_km)} km` : ""].filter(Boolean).join(" · ");
@@ -951,8 +952,38 @@ function daySheet(day) {
     measuredRows(day.measured),
     blocks.length ? dayTimeline(blocks) : null,
     times.length ? h("ul.times.sr-only", times) : null,
+    unnamedStays(day.date, blocks),
     day.summary ? md(day.summary) : empty(null, "No summary."),
     h("div", btn, more)));
+}
+
+// Stays the phone saw at no known place (half an hour or more), each with a
+// way to name it (POST /api/places/from-stay): the place joins the tree and
+// every stay there takes the name, so activities and travel times can use it.
+const STAY_KINDS = [["food", "Food / café"], ["stay", "Where I sleep"], ["venue", "Venue / school / gym"],
+  ["fly_site", "Fly site"], ["surf_spot", "Surf spot"], ["beach", "Beach"], ["viewpoint", "Viewpoint"],
+  ["transit", "Transit"], ["other", "Other"]];
+function unnamedStays(date, blocks) {
+  const stays = blocks.filter(b => b.layer === "place" && b.label !== "travel" && !b.detail
+    && b.facts && b.facts.lat != null && blkEnd(b) - b.start >= 0.5);
+  if (!stays.length) return null;
+  return h("div.stack", h("div.faint", { style: { "font-size": "12.5px" } }, "Unnamed stays"), stays.map(b => {
+    const res = h("div");
+    const name = h("input.input", { placeholder: "What is it? e.g. the climbing gym", "aria-label": "Place name", maxlength: 80 });
+    const kind = h("select.input", { "aria-label": "Kind of place" }, STAY_KINDS.map(([v, t]) => h("option", { value: v }, t)));
+    const save = h("button.btn.primary", { type: "button" }, "Save");
+    const form = h("div.stack", { hidden: true }, name, h("div.btns", kind, save));
+    const open = h("button.btn.ghost", { type: "button", onclick: () => { form.hidden = !form.hidden; if (!form.hidden) name.focus(); } }, "Name it");
+    save.addEventListener("click", () => {
+      if (!name.value.trim()) { name.focus(); return; }
+      runSlow({
+        target: res, button: save, label: "Saving the place…",
+        call: () => post("/api/places/from-stay", { date, lat: b.facts.lat, lon: b.facts.lon, name: name.value.trim(), kind: kind.value }),
+        render: r => { form.hidden = true; open.hidden = true; res.append(okMsg(r.message || "Saved.")); S.homeStale = true; },
+      });
+    });
+    return h("div", h("div.row.between", h("span", `${blkWhen(b)} · near ${num(b.facts.lat, 3)}, ${num(b.facts.lon, 3)}`), open), form, res);
+  }));
 }
 
 // ================================================================ LOG

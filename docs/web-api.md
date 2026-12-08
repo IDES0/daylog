@@ -78,6 +78,7 @@ The status site is the app, and the only interface (Telegram was retired on
 ### Journal
 - `GET /api/journal?from=YYYY-MM-DD&to=YYYY-MM-DD` → `{"days": [{"date", "summary", "activities", "meals", "felt", "milestones", "location", "notes": <count of ### HH:MM notes>}]}` (default: last 14 days, newest first)
 - `GET /api/journal/{date}` → one day incl. `"transcript"` (verbatim). and `"told"`: its notes, `[{"index", "heading": "HH:MM" or "", "text"}]`.
+- `POST /api/places/from-stay` `{"date", "lat", "lon", "name", "kind"}` → `{"id", "named", "message"}`: names a spot the phone stayed at (location_feed.name_stay). `kind` is one of stay, food, venue, fly_site, surf_spot, wave_pool, wind_spot, dive_site, beach, viewpoint, hike, transit, other. 409 `cant_name` when the spot is already a place (within ~250 m), the name is empty or the kind unknown; 400 for bad coordinates or a future date.
 - `POST /api/journal/{date}/move` `{"index", "heading"?, "to": "YYYY-MM-DD"}` → `{"message", "from", "to"}`: moves one note to the day it was about and rebuilds both days from their notes (journal_move.py). The user's own tap, so no confirm card. `heading`, if sent, must still match note `index` (409 `cant_move` otherwise, and for a note already on that day); `to` can't be in the future (400). Synchronous: up to two extractions.
 - `POST /api/log` `{"text": "…", "date": "YYYY-MM-DD"|null}` → runs the same
   pipeline as a voice note →

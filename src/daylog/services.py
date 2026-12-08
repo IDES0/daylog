@@ -21,6 +21,7 @@ from daylog import (
     goals,
     health_stats,
     itinerary,
+    location_feed,
     plan_flow,
     rankings,
     site_flow,
@@ -397,6 +398,7 @@ def build_brief(v: Vault, today: date) -> str:
         disciplines=disciplines.summary(v, today),
         measured=_measured(v, today),
         bookings=booked.brief_text(v, today) or None,
+        travel=location_feed.travel_text(v, today) or None,
     )
     try:
         site = site_flow.brief_section(v, today)

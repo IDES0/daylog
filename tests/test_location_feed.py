@@ -283,3 +283,166 @@ def test_a_matched_stay_offers_to_save_the_places_location(vault: Vault) -> None
         "places: forget the location",
     )
     assert app2.visit_cards({day: [visit, other]}) == []
+
+
+# -- the base follows where you sleep ---------------------------------------------------
+
+
+def _night(vault: Vault, day: str, lat: float, lon: float) -> None:
+    """The phone's file for `day`: the night before, then the evening after."""
+    vault.write_yaml(
+        f"location/days/{day}.yaml",
+        {
+            "visits": [
+                {
+                    "start": f"{day} 00:00:00 -0600",
+                    "end": f"{day} 08:30:00 -0600",
+                    "lat": lat,
+                    "lon": lon,
+                },
+                {
+                    "start": f"{day} 21:30:00 -0600",
+                    "end": f"{day} 23:59:59 -0600",
+                    "lat": lat,
+                    "lon": lon,
+                },
+            ]
+        },
+        f"location: {day}",
+    )
+
+
+def _base_world(vault: Vault) -> PlaceIndex:
+    nodes = [
+        {"id": "southland", "name": "Southland", "kind": "country"},
+        {
+            "id": "coastland",
+            "name": "Coastland",
+            "kind": "region",
+            "parent": "southland",
+            "lat": 10.25,
+            "lon": -85.85,
+        },
+        {"id": "farland", "name": "Farland", "kind": "country"},
+        {
+            "id": "lakeside",
+            "name": "Lakeside",
+            "kind": "town",
+            "parent": "farland",
+            "lat": 45.1932,
+            "lon": -110.1322,
+        },
+    ]
+    vault.write_yaml("places/_world.yaml", nodes, "places: seed")
+    vault.write_yaml(
+        "location.yaml",
+        [
+            {
+                "place": "Coastland, Southland",
+                "place_id": "coastland",
+                "lat": 10.25,
+                "lon": -85.85,
+                "from": date(2026, 11, 21),
+                "to": None,
+            }
+        ],
+        "location: seed",
+    )
+    return PlaceIndex(nodes)
+
+
+def test_two_nights_far_away_near_a_known_town_move_the_base(vault: Vault) -> None:
+    index = _base_world(vault)
+    _night(vault, "2026-12-02", 45.1854, -110.1275)
+    assert location_feed.base_move(vault, index, date(2026, 12, 3)) is None  # one night: wait
+    _night(vault, "2026-12-03", 45.1853, -110.1276)
+
+    move = location_feed.base_move(vault, index, date(2026, 12, 4))
+
+    assert move is not None and move.moved
+    assert move.message == "Your base is now Lakeside, Farland, from Dec 1."
+    old, new = vault.read_location()
+    assert old["to"] == date(2026, 12, 1)
+    assert (new["place_id"], new["from"], new["to"]) == ("lakeside", date(2026, 12, 1), None)
+    # Moved: the next morning has nothing to do.
+    _night(vault, "2026-12-04", 45.1853, -110.1276)
+    assert location_feed.base_move(vault, index, date(2026, 12, 5)) is None
+
+
+def test_far_away_near_nothing_known_is_said_once_and_writes_nothing(vault: Vault) -> None:
+    index = _base_world(vault)
+    for day in ("2026-12-02", "2026-12-03"):
+        _night(vault, day, 40.0, -3.7)
+    move = location_feed.base_move(vault, index, date(2026, 12, 4))
+    assert move is not None and not move.moved and "Say where you are" in move.message
+    assert len(vault.read_location()) == 1
+    _night(vault, "2026-12-04", 40.0, -3.7)
+    assert location_feed.base_move(vault, index, date(2026, 12, 5)) is None
+
+
+def test_nights_near_the_base_or_on_the_road_leave_it(vault: Vault) -> None:
+    index = _base_world(vault)
+    _night(vault, "2026-12-02", 10.3, -85.84)
+    _night(vault, "2026-12-03", 10.31, -85.84)
+    assert location_feed.base_move(vault, index, date(2026, 12, 4)) is None
+    _night(vault, "2026-12-02", 45.1854, -110.1275)
+    _night(vault, "2026-12-03", 30.04, -95.87)  # a different bed each night
+    assert location_feed.base_move(vault, index, date(2026, 12, 4)) is None
+
+
+def test_travel_times_are_medians_between_named_stays_either_way() -> None:
+    def visit(day: str, start: str, end: str, name: str | None, lat: float) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "start": f"{day} {start}:00 -0600",
+            "end": f"{day} {end}:00 -0600",
+            "lat": lat,
+            "lon": -110.1,
+        }
+        if name:
+            out |= {"place": name.lower(), "name": name}
+        return out
+
+    by_day = {
+        date(2026, 12, 2): [
+            visit("2026-12-02", "08:00", "08:30", "Town", 45.19),
+            visit("2026-12-02", "09:30", "11:00", "Launch", 45.06),
+            visit("2026-12-02", "11:40", "15:00", None, 45.04),  # unnamed: breaks the chain
+            visit("2026-12-02", "15:30", "16:00", "Launch", 45.06),
+        ],
+        date(2026, 12, 3): [
+            visit("2026-12-03", "16:00", "17:00", "Launch", 45.06),
+            visit("2026-12-03", "17:50", "20:00", "Town", 45.19),
+            visit("2026-12-03", "23:10", "23:59", "Launch", 45.06),  # 3 h later: a day out
+        ],
+    }
+    [row] = location_feed.travel_times(by_day)
+    assert row["between"] == ("Launch", "Town") and row["trips"] == 2
+    assert row["minutes"] == 55 and row["last"] == date(2026, 12, 3)
+
+
+def test_naming_a_stay_adds_the_place_and_names_its_stays(vault: Vault) -> None:
+    index = _base_world(vault)
+    _night(vault, "2026-12-02", 45.0387, -110.0988)
+    _night(vault, "2026-12-03", 45.0388, -110.0987)
+
+    place_id, named = location_feed.name_stay(
+        vault, index, date(2026, 12, 3), 45.0387, -110.0988, "  Fly   school ", "venue"
+    )
+
+    assert (place_id, named) == ("fly-school", 4)
+    node = next(n for n in vault.read_places() if n["id"] == "fly-school")
+    assert (node["parent"], node["kind"], node["lat"]) == ("lakeside", "venue", 45.0387)
+    days = location_feed.read_days(vault, date(2026, 12, 2), date(2026, 12, 3))
+    assert {v["name"] for visits in days.values() for v in visits} == {"Fly school"}
+    with pytest.raises(location_feed.StayNameError, match="already Fly school"):
+        location_feed.name_stay(
+            vault,
+            PlaceIndex(vault.read_places()),
+            date(2026, 12, 3),
+            45.0387,
+            -110.0988,
+            "Again",
+            "venue",
+        )
+    with pytest.raises(location_feed.StayNameError, match="Unknown kind"):
+        location_feed.name_stay(vault, index, date(2026, 12, 3), 1.0, 1.0, "X", "town")

@@ -16,7 +16,7 @@ def _surf_note(vault: Vault) -> None:
     vault.write_journal_entry(
         datetime(2026, 11, 30, 22, 28),
         {"activities": [{"type": "surf", "hours": 1}]},
-        "night surf, Finn's board hit my arm",
+        "night surf, a board hit my arm",
         "Night surf cut short.",
     )
 
@@ -70,7 +70,7 @@ def test_moving_one_of_two_notes_rebuilds_both_days(
 
     nov30, dec2 = vault.read_journal_entry(NOV30), vault.read_journal_entry(DEC2)
     assert nov30 is not None and dec2 is not None
-    assert "instructor" not in nov30.transcript and "Finn" in nov30.transcript
+    assert "instructor" not in nov30.transcript and "board hit" in nov30.transcript
     assert [a["type"] for a in nov30.frontmatter["activities"]] == ["surf"]
     assert "meals" not in nov30.frontmatter and "goal_progress" not in nov30.frontmatter
     assert dec2.transcript.startswith("### 07:33\n\nmet my instructor")
