@@ -161,6 +161,18 @@ RECORD_JOURNAL_ENTRY_TOOL: ToolParam = {
                             ),
                         },
                         "detail": {"type": "string", "description": "One-line specifics."},
+                        "training": {
+                            "type": "string",
+                            "enum": ["ground", "theory", "tandem", "drill"],
+                            "description": (
+                                "Only when this is practice toward the sport rather than "
+                                "doing it: ground (ground handling, kiting the wing, launch "
+                                "or harness drills), theory (classroom, briefing), tandem "
+                                "(a passenger with an instructor flying), drill (dry-land "
+                                "practice for a water or board sport). Counted apart from "
+                                "sessions; a goal never moves for it."
+                            ),
+                        },
                         "heard_as": {
                             "type": "string",
                             "description": (

@@ -51,13 +51,20 @@ def find_goal(goals: list[Any], goal_id: str) -> Any | None:
 
 
 def counted(goal: Any) -> bool:
-    """A sessions goal tied to a discipline is counted from the journal (see
+    """A sessions (or flights, dives) goal tied to a discipline is counted from the journal (see
     disciplines.count_goals), not kept as a running total: a day fixed later
     then fixes the goal too. Its stored `progress` is ignored; `baseline`
     holds sessions from before the journal or never logged."""
     return (
-        isinstance(goal, dict) and bool(goal.get("discipline")) and goal.get("metric") == "sessions"
+        isinstance(goal, dict)
+        and bool(goal.get("discipline"))
+        and goal.get("metric") in COUNTED_METRICS
     )
+
+
+# Metrics that are sessions by another name: a flights goal counts flights the
+# way a sessions goal counts sessions (training apart: disciplines.TRAINING).
+COUNTED_METRICS = ("sessions", "flights", "dives")
 
 
 def apply_progress(goals: list[Any], goal_progress: list[dict[str, Any]]) -> list[AppliedProgress]:

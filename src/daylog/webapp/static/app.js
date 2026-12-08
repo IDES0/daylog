@@ -793,7 +793,7 @@ const travelTime = m => m >= 60 ? `${Math.floor(m / 60)} h ${pad(m % 60)}` : `${
 const blkName = b => b.layer === "place" && b.label === "travel" ? `On the move ${travelTime(b.facts?.minutes || 0)} ${b.detail}`
   : b.layer === "place" ? `📍 ${b.detail || "somewhere unnamed"}${b.facts?.guess ? "?" : ""}`
   : b.layer === "screen" ? `${b.source === "iphone" ? "iPhone" : "Mac"}: ${b.detail}`
-  : words(b.label) + (b.session ? ` ${b.session}` : "");
+  : words(b.label) + (b.facts?.training ? ` · ${b.facts.training}` : "") + (b.session ? ` ${b.session}` : "");
 const blkEnd = b => b.end ?? b.start + (b.hours || 1);
 const blkWhen = b => `${MARK[timeKind(b)]}${clock(b.start)}–${clock(blkEnd(b))}`;
 
@@ -837,7 +837,7 @@ function blockEl(b, lo, inner, screen = false, place = false) {
     : b.layer === "place" ? { left: "0%", width: `${PLACE_W}%` }
     : { left: `${(start + room * (b.lane || 0) / (b.lanes || 1)).toFixed(2)}%`, width: `${(room / (b.lanes || 1)).toFixed(2)}%` };
   const facts = blkFacts(b);
-  return h("span.blk" + blkClass(b), {
+  return h("span.blk" + blkClass(b) + (b.facts?.training ? ".train" : ""), {
     title: `${blkWhen(b)} ${blkName(b)}${b.detail && b.layer !== "screen" ? ` · ${b.detail}` : ""}${facts ? ` · ${facts}` : ""}`,
     style: {
       "--h": String(b.layer === "sleep" ? 250 : b.layer === "place" ? 150 : b.layer === "screen" ? (b.source === "iphone" ? 330 : 25) : b.hue ?? 210),
@@ -2151,7 +2151,7 @@ function discTip(box, tip, GD, byId) {
     const path = d.ancestors().slice(1, -1).reverse().map(a => a.data.name);
     if (path.length) kids.push(h("small", path.join(" › ") + ((n.also || []).length ? " · also " + n.also.map(p => byId.get(p)?.name || p).join(", ") : "")));
     if (n.state) kids.push(h("small", STATES[n.state] || n.state));
-    kids.push(h("small", `${n.recent} in ${GD.days} days${n.recent_hours ? ` · ${n.recent_hours}h` : ""} · ${n.total} all-time${n.last ? ` · last ${short(n.last)}` : ""}`));
+    kids.push(h("small", `${n.recent} in ${GD.days} days${n.recent_hours ? ` · ${n.recent_hours}h` : ""} · ${n.total} all-time${n.training_total ? ` · ${n.training_total} training` : ""}${n.last ? ` · last ${short(n.last)}` : ""}`));
     (n.goals || []).forEach(t => kids.push(h("small", "Goal: " + t)));
     if ((n.needs || []).length) kids.push(h("small", "Needs: " + n.needs.join(", ")));
     fill(tip, ...kids);
@@ -2368,7 +2368,7 @@ function discList(GD) {
       items.push(h("li", { style: { "padding-left": `${depth * 18}px` } },
         h("div.li-main",
           h("span", { style: depth === 0 ? { "font-weight": "600" } : null }, h("span.swatch", { style: { background: `var(--root-${(GD.slots || {})[n.root] || 1})` } }), n.name),
-          h("span.li-right", `${n.recent} in ${GD.days}d · ${n.total} all`)),
+          h("span.li-right", `${n.recent} in ${GD.days}d · ${n.total} all${n.training_total ? ` · ${n.training_total} training` : ""}`)),
         extra ? h("div.li-sub", { style: { "padding-left": "16px" } }, extra) : null,
         (n.where?.spots || []).length && depth > 0
           ? h("details.key.where-fold", { style: { "margin-left": "16px" } }, h("summary", "Where"), discWhere(n, false))

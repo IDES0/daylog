@@ -197,7 +197,10 @@ TOOLS: list[ToolParam] = [
         '{"place": "compass-warung"}); null removes a field. A time the user gives is '
         '{"at": "16:00", "time": "said"} (plus "until" for an end, or "sessions": '
         '[{"at": "16:00"}, {"at": "18:00"}] for separate sessions). For skipped/'
-        'open_questions use {"text": ...}. Goal totals are not touched — use '
+        'open_questions use {"text": ...}. Practice toward a sport is the sport with '
+        '{"training": "ground"|"theory"|"tandem"|"drill"} (ground school, kiting the wing, '
+        "a tandem, dry-land drills): counted apart, so a flights or surf goal counts only "
+        "the real ones; null clears it. Goal totals are not touched — use "
         "propose_goal_edit for those.",
         {
             "date": {"type": "string"},

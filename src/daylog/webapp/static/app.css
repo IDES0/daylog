@@ -368,6 +368,8 @@ body.kb main { padding-bottom: 0; }
 /* Estimated: softer fill, same outline. Placed by order: fainter still, dashed. */
 .blk.est { background: hsl(var(--h) 55% 92%); border-color: hsl(var(--h) 40% 80%); color: hsl(var(--h) 30% 34%); }
 .blk.guess { background: hsl(var(--h) 60% 95%); border: 1px dashed hsl(var(--h) 40% 58%); color: hsl(var(--h) 25% 40%); }
+/* Training toward a sport (ground school, tandem): the same colour, quieter. */
+.blk.train { opacity: .6; background-image: repeating-linear-gradient(135deg, transparent 0 5px, hsl(var(--h) 40% 50% / .12) 5px 7px); }
 @media (prefers-color-scheme: dark) {
   .blk { background: hsl(var(--h) 35% 30%); color: hsl(var(--h) 70% 90%); }
   .blk.est { background: hsl(var(--h) 28% 22%); border-color: hsl(var(--h) 28% 36%); color: hsl(var(--h) 40% 78%); }

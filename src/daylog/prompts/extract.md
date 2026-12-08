@@ -86,6 +86,18 @@ Guidelines:
   compared: travel, job_search, interview, work, build, study, call,
   social, party, sightseeing, errand, rest, screen_time. A course day for
   a sport is that sport, not `study`.
+  One session is one activity: more said about the same flight or surf
+  (what went wrong, how it felt) goes in its `detail`, never in a second
+  activity.
+  Training toward a sport is that sport with `training` set, so it's
+  counted apart from the real thing: `ground` for ground handling, kiting
+  the wing and launch or harness practice on the ground, `theory` for a
+  classroom or briefing, `tandem` for riding as a passenger with an
+  instructor flying, `drill` for dry-land practice for a water or board
+  sport (pop-ups, balance board, skate drills for surf). A solo flight, a
+  surf, a dive is never training, even on a course. In a paragliding course
+  "kiting" means kiting the wing: `paraglide` with `training: ground`,
+  not the water sport.
 - `location`: only if the transcript names or clearly implies a place.
   Omit it otherwise — the recent days hint at where the user is, but a
   move is only logged when this note says so.
@@ -127,7 +139,8 @@ Guidelines:
   depth PB", "Wave 1 freediving passed") and set `type` to the activity
   label (the discipline id for a sport). Only what they say; a normal session is not a milestone.
 - `goal_progress`: only when an activity clearly maps to a goal in the
-  provided list. A goal with a `discipline` takes activities logged under
+  provided list, and never for training (`training` set): a flights goal
+  counts solo flights, not ground school or tandems. A goal with a `discipline` takes activities logged under
   that discipline or anything that is a kind of it. `goal_id` must be copied exactly from that list — never
   invent one, never use a goal's title as its id. `delta` is in that goal's
   `metric` unit (e.g. an `hours` goal gets hours spent on that activity, an

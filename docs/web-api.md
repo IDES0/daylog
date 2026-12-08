@@ -134,7 +134,7 @@ The status site is the app, and the only interface (Telegram was retired on
 
 ### Review, disciplines, undo
 - `GET /api/review` → latest weekly review `{"week", "text"}` ; `POST /api/review` → writes this week's (paid)
-- `GET /api/disciplines?days=30` → `{"days": 30, "nodes": [...disciplines.graph_data...], "slots": {"water": 1, "body": 2, "earth": 3, "air": 4}}`
+- `GET /api/disciplines?days=30` → `{"days": 30, "nodes": [...disciplines.graph_data...], "slots": {"water": 1, "body": 2, "earth": 3, "air": 4}}` (each node's `recent`/`total` are sessions; `training`/`training_total` count practice apart)
 - `GET /api/changes` → `{"changes": [{"sha", "subject"}]}` (vault.recent_changes) ;
   `POST /api/changes/{sha}/revert` → `{"ok": true, "message": "…"}`
 

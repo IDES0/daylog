@@ -59,14 +59,25 @@ def slug(label: str) -> str:
 
 @dataclass
 class Totals:
+    """Sessions (the sport itself) and, apart, training toward it (see
+    TRAINING): ground handling never counts as a flight."""
+
     sessions: int = 0
     hours: float = 0.0
     last: date | None = None
+    training: int = 0
+    training_hours: float = 0.0
 
-    def add(self, day: date, hours: Any, sessions: int = 1) -> None:
-        self.sessions += sessions
-        if isinstance(hours, int | float) and not isinstance(hours, bool):
-            self.hours += float(hours)
+    def add(self, day: date, hours: Any, sessions: int = 1, training: bool = False) -> None:
+        told = (
+            float(hours) if isinstance(hours, int | float) and not isinstance(hours, bool) else 0.0
+        )
+        if training:
+            self.training += sessions
+            self.training_hours += told
+        else:
+            self.sessions += sessions
+            self.hours += told
         if self.last is None or day > self.last:
             self.last = day
 
@@ -160,6 +171,20 @@ class Graph:
 # -- totals ----------------------------------------------------------------
 
 
+# An activity's `training`: practice toward a sport rather than doing it.
+# Counted apart from sessions, so a goal of flights or surfs counts the real ones.
+TRAINING = {
+    "ground": "ground handling, kiting the wing, launch or harness drills on the ground",
+    "theory": "classroom, briefing, safety talk",
+    "tandem": "a passenger with an instructor in control",
+    "drill": "dry-land practice for a water or board sport (pop-ups, balance board, skate drills)",
+}
+
+
+def is_training(activity: Mapping[str, Any]) -> bool:
+    return str(activity.get("training") or "").strip().lower() in TRAINING
+
+
 def session_count(activity: Mapping[str, Any]) -> int:
     """How many sessions an activity was: one per timed session ("the 4pm, 6pm
     and 7pm sessions" is three), else one."""
@@ -179,19 +204,25 @@ def totals(graph: Graph, days: Mapping[date, Mapping[str, Any]]) -> dict[str, To
                 continue
             for member in graph.lineage(node_id):
                 out.setdefault(member, Totals()).add(
-                    day, activity.get("hours"), session_count(activity)
+                    day, activity.get("hours"), session_count(activity), is_training(activity)
                 )
     return out
 
 
 def numbers(graph: Graph, by_node: Mapping[str, Totals]) -> dict[str, dict[str, float]]:
-    """{name: {sessions, hours}} for every discipline with a session, roots first."""
+    """{name: {sessions, hours[, training]}} for every discipline with a session
+    or training, roots first."""
     order = graph.roots() + [n for n in graph.nodes if n not in graph.roots()]
-    return {
-        graph.name(n): {"sessions": by_node[n].sessions, "hours": round(by_node[n].hours, 1)}
-        for n in order
-        if by_node.get(n)
-    }
+    out: dict[str, dict[str, float]] = {}
+    for n in order:
+        t = by_node.get(n)
+        if not t:
+            continue
+        row: dict[str, float] = {"sessions": t.sessions, "hours": round(t.hours, 1)}
+        if t.training:
+            row["training"] = t.training
+        out[graph.name(n)] = row
+    return out
 
 
 # -- where: sessions by place ----------------------------------------------------
@@ -240,13 +271,14 @@ def where(
             areas = [a["id"] for a in chain if a.get("kind") in AREA_KINDS]
             in_pool = node is not None and node.get("kind") == "wave_pool"
             hours, n = activity.get("hours"), session_count(activity)
+            practice = is_training(activity)
             for member in graph.lineage(node_id):
                 found = out.setdefault(member, Where())
-                found.spots.setdefault(key, Totals()).add(day, hours, n)
+                found.spots.setdefault(key, Totals()).add(day, hours, n, practice)
                 for area in areas:
-                    found.areas.setdefault(area, Totals()).add(day, hours, n)
+                    found.areas.setdefault(area, Totals()).add(day, hours, n, practice)
                 if in_pool:
-                    found.pool.add(day, hours, n)
+                    found.pool.add(day, hours, n, practice)
     return out
 
 
@@ -283,6 +315,7 @@ def spot_name(key: str, places: PlaceIndex) -> str:
 def _numbers(t: Totals) -> dict[str, Any]:
     return {
         "sessions": t.sessions,
+        "training": t.training,
         "hours": round(t.hours, 1),
         "last": t.last.isoformat() if t.last else None,
     }
@@ -545,8 +578,8 @@ def fitting_progress(
     progress: list[Any],
 ) -> tuple[list[Any], list[Any]]:
     """Split goal_progress into (kept, dropped): a goal tied to a discipline only
-    moves when the day has an activity under it. A foil session once counted
-    toward the surf goal."""
+    moves when the day has an activity under it that isn't training. A foil
+    session once counted toward the surf goal; ground school, toward flights."""
     tied = {
         str(g.get("id")): str(g["discipline"])
         for g in goals_data or []
@@ -554,7 +587,7 @@ def fitting_progress(
     }
     logged: set[str] = set()
     for activity in activities:
-        if isinstance(activity, Mapping):
+        if isinstance(activity, Mapping) and not is_training(activity):
             node_id = graph.resolve(activity.get("type"))
             if node_id:
                 logged |= graph.lineage(node_id)
@@ -763,7 +796,8 @@ def _count(t: Totals | None) -> str:
     if not t:
         return "0"
     hours = f" · {round(t.hours, 1):g}h" if t.hours else ""
-    return f"{t.sessions}{hours}"
+    practice = f" (+{t.training} training)" if t.training else ""
+    return f"{t.sessions}{hours}{practice}"
 
 
 def tree(
@@ -955,6 +989,8 @@ def graph_data(
                 "recent": now.sessions if now else 0,
                 "recent_hours": round(now.hours, 1) if now else 0,
                 "total": ever.sessions if ever else 0,
+                "training": now.training if now else 0,
+                "training_total": ever.training if ever else 0,
                 "last": ever.last.isoformat() if ever and ever.last else None,
                 "goals": [str(g.get("title")) for g in goals_for(goals_list, node_id)],
                 "needs": unmet(graph, node_id, goals_list, all_time),

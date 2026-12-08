@@ -148,6 +148,13 @@ Earth (with Mountain → Snow under it) and Body.
 - **Totals**: sessions and hours roll up every ancestor once, computed on
   demand. A kitefoil session counts toward Water and Air; the roots are
   never added together.
+- **Training**: practice toward a sport is that sport with `training`
+  (`ground`: ground handling, kiting the wing, launch or harness drills;
+  `theory`; `tandem`: a passenger with an instructor; `drill`: dry-land
+  practice for a water or board sport). It's counted apart ("4 · 8
+  training"), drawn quieter on the calendar, and never moves a goal: a
+  flights goal counts solo flights. Goals with `metric: sessions`,
+  `flights` or `dives` tied to a discipline are counted from the journal.
 - **By place**: each sport's all-time sessions are also counted by spot
   (the activity's `place`) and by every town, region and country above it
   (Impossibles → Uluwatu → Bali → Indonesia), each once. A session linked
@@ -337,7 +344,9 @@ the measurements are the source of truth for when and how long:
 
 - **Week calendar**: a told activity matched to an Apple Watch workout of
   the same sport (through the discipline graph, nearest in time) is drawn
-  at the watch's start and end with the journal's words, and its numbers
+  at the watch's start and end with the journal's words (a generic "Other"
+  workout, as the watch logs a paragliding flight, takes the day's told
+  session within 5 h, never ground school), and its numbers
   (heart rate, kcal, distance) show on a tap; a workout never told gets its
   own block. Sleep is drawn under the day, full width (tonight's night
   splits at the 4am cutoff), and screen time as a strip at each column's

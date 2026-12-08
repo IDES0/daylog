@@ -383,3 +383,67 @@ def test_the_watch_still_wins_over_a_stay() -> None:
         "activity",
     )
     assert fly.source == "watch"
+
+
+def test_an_evening_other_workout_is_the_days_flight_not_the_ground_school() -> None:
+    fm = {
+        "activities": [
+            {"type": "paraglide", "training": "ground", "at": "09:00", "hours": 1.5},
+            {"type": "paraglide", "detail": "solo flight later that day", "at": "13:00"},
+        ]
+    }
+    other = {
+        "id": "o",
+        "kind": "Other",
+        "start": "2026-12-03 17:15:00 -0600",
+        "end": "2026-12-03 17:40:00 -0600",
+    }
+    blocks = by_layer(
+        timeline.day_blocks(fm, {"workouts": [other]}, None, _fly_graph(), FLY_DAY), "activity"
+    )
+    ground, flight = sorted(blocks, key=lambda b: b.start)
+    assert (flight.source, flight.start, flight.detail) == (
+        "watch",
+        17.25,
+        "solo flight later that day",
+    )
+    assert (ground.time, ground.facts["training"]) == ("estimated", "ground")
+    assert len(blocks) == 2  # the workout isn't drawn again beside it
+
+
+def test_the_place_strip_is_consolidated() -> None:
+    day = date(2026, 12, 2)
+
+    def stay(start: str, end: str, lat: float, d: str = "2026-12-02") -> dict[str, Any]:
+        return {
+            "start": f"{d} {start}:00 -0600",
+            "end": f"{d} {end}:00 -0600",
+            "lat": lat,
+            "lon": -110.0,
+        }
+
+    visits = [
+        stay("09:40", "12:05", 45.000),
+        stay("12:18", "12:33", 45.010),  # a short stop: folded into the trip
+        stay("12:49", "15:00", 45.0001),  # back at the morning spot: one stay
+        stay("17:45", "18:40", 45.050),
+        stay("19:40", "21:10", 45.060),  # dinner
+        stay("21:55", "23:59", 45.070),  # home, split at midnight
+        stay("00:00", "08:00", 45.070, "2026-12-03"),
+    ]
+    fm = {
+        "activities": [{"type": "travel", "at": "17:00", "detail": "drove to town"}],
+        "meals": [{"when": "dinner", "place_mention": "Corner Diner", "items": ["tacos"]}],
+    }
+    blocks = timeline.day_blocks(fm, None, None, None, day, None, visits, None, [])
+    strip = [b for b in blocks if b.layer == "place" and b.kind == "place"]
+    assert [(timeline.hhmm(b.start), timeline.hhmm(b.end)) for b in strip] == [
+        ("09:40", "15:00"),
+        ("17:45", "18:40"),
+        ("19:40", "21:10"),
+        ("21:55", "04:00"),  # the logical day ends at 4am
+    ]
+    # The dinner spot names one stay (the best fit), never the bed.
+    assert [b.detail for b in strip] == ["", "", "Corner Diner", ""]
+    # The phone drew the drive; the told one isn't drawn beside it.
+    assert not by_layer(blocks, "activity")
