@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
@@ -395,7 +396,7 @@ def test_ios_screen_time_lines_with_times_in_brackets() -> None:
     assert sum(measures.screen_minutes(day)["iphone"].values()) == 116.8
 
 
-def _minutes(day: str, readings: list[tuple[str, float]]) -> dict[str, Any]:
+def _minutes(day: str, readings: Sequence[tuple[str, float]]) -> dict[str, Any]:
     return {
         "name": "heart_rate",
         "units": "count/min",
@@ -428,3 +429,20 @@ def test_day_or_hour_grouped_heart_rate_stays_daily_numbers() -> None:
     batch = health.parse_export(_hae([HR]))
     assert "heart" not in batch.days.get(date(2026, 11, 20), {})
     assert batch.daily[date(2026, 11, 20)]["heart_rate_max"] == 171
+
+
+def test_a_minute_by_minute_day_gets_its_day_numbers_from_the_stored_slots(vault: Vault) -> None:
+    # A workout's readings come thick and fast; the day's average counts its minutes.
+    calm = [(f"{h:02d}:00", 60) for h in range(8, 12)]
+    burst = [("17:00", 150), ("17:01", 150), ("17:02", 150), ("17:03", 150)]
+    health.ingest(vault, json.dumps(_hae([_minutes("2026-11-20", calm + burst)])).encode(), TODAY)
+    day = vault.read_yaml(health.FILE, {})["2026-11-20"]
+    assert (day["heart_rate_min"], day["heart_rate_avg"], day["heart_rate_max"]) == (57, 78, 154)
+    # A later post with only the last slot still yields the whole day's numbers.
+    health.ingest(
+        vault,
+        json.dumps(_hae([_minutes("2026-11-20", [("17:01", 150), ("18:07", 90)])])).encode(),
+        TODAY,
+    )
+    day = vault.read_yaml(health.FILE, {})["2026-11-20"]
+    assert (day["heart_rate_min"], day["heart_rate_avg"], day["heart_rate_max"]) == (57, 80, 154)
