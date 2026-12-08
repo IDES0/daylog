@@ -224,6 +224,15 @@ def _sleep_blocks(day: date, nights: list[dict[str, Any]]) -> list[Block]:
         a, b = wall(night.get("start")), wall(night.get("end"))
         if a and b:
             facts["from"], facts["to"] = f"{a:%H:%M}", f"{b:%H:%M}"
+            start_h, end_h = measures.clock_hours(a, day), measures.clock_hours(b, day)
+            # A night crosses the 4am line, so a day shows two pieces of two
+            # nights: the morning's end of last night (when you woke; the
+            # night's numbers go here, as they do on the day) and the start of
+            # tonight (when you went to bed; its numbers are tomorrow's).
+            if start_h < DAY_START <= end_h:
+                facts["part"] = "wake"
+            elif start_h < DAY_END < end_h:
+                facts = {"from": facts["from"], "to": facts["to"], "part": "bed"}
         out.append(Block("sleep", "", *span, MEASURED, layer=SLEEP, source="sleep", facts=facts))
     return out
 

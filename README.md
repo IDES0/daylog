@@ -348,8 +348,10 @@ the measurements are the source of truth for when and how long:
   workout, as the watch logs a paragliding flight, takes the day's told
   session within 5 h, never ground school), and its numbers
   (heart rate, kcal, distance) show on a tap; a workout never told gets its
-  own block. Sleep is drawn under the day, full width (tonight's night
-  splits at the 4am cutoff), and screen time as a strip at each column's
+  own block. Sleep is drawn under the day, full width (a night
+  splits at the 4am cutoff: the morning piece is labelled with when you
+  woke and carries the night's hours, the evening piece with when you went
+  to bed), and screen time as a strip at each column's
   edge (Mac and iPhone, coalesced into stretches; a tap lists the top apps
   and sites). A day's sheet lists its measured numbers.
 - **Health tab** (`GET /api/health?days=`): sleep (bed → wake per night,

@@ -793,9 +793,14 @@ const travelTime = m => m >= 60 ? `${Math.floor(m / 60)} h ${pad(m % 60)}` : `${
 const blkName = b => b.layer === "place" && b.label === "travel" ? `On the move ${travelTime(b.facts?.minutes || 0)} ${b.detail}`
   : b.layer === "place" ? `📍 ${b.detail || "somewhere unnamed"}${b.facts?.guess ? "?" : ""}`
   : b.layer === "screen" ? `${b.source === "iphone" ? "iPhone" : "Mac"}: ${b.detail}`
+  : b.layer === "sleep" && b.facts?.part === "wake" && b.facts.asleep_h != null ? `Slept ${num(b.facts.asleep_h)} h`
   : words(b.label) + (b.facts?.training ? ` · ${b.facts.training}` : "") + (b.session ? ` ${b.session}` : "");
 const blkEnd = b => b.end ?? b.start + (b.hours || 1);
-const blkWhen = b => `${MARK[timeKind(b)]}${clock(b.start)}–${clock(blkEnd(b))}`;
+// A night split at the 4am line: the morning piece says when you woke, the
+// evening piece when you went to bed (not "04:00").
+const blkWhen = b => b.layer === "sleep" && b.facts?.part === "wake" ? `woke ${b.facts.to}`
+  : b.layer === "sleep" && b.facts?.part === "bed" ? `bed ${b.facts.from}`
+  : `${MARK[timeKind(b)]}${clock(b.start)}–${clock(blkEnd(b))}`;
 
 // The whole hours some blocks need, on the day's axis (past 24 is after midnight).
 function hourSpan(blocks, lo = 7, hi = 22) {
@@ -814,7 +819,8 @@ function hourGutter(lo, hi, step) {
 // What a measured block's device said: "128 bpm avg · 500 kcal", "deep 1.1 h".
 function blkFacts(b) {
   const f = b.facts || {};
-  if (b.layer === "sleep") return [f.asleep_h != null ? `${num(f.asleep_h)} h asleep` : "", f.deep_h ? `deep ${num(f.deep_h)}` : "", f.rem_h ? `REM ${num(f.rem_h)}` : ""].filter(Boolean).join(" · ");
+  if (b.layer === "sleep" && f.part === "bed") return "tonight's sleep: its hours are on tomorrow";
+  if (b.layer === "sleep") return [f.asleep_h != null ? `${num(f.asleep_h)} h asleep` : "", f.part === "wake" && f.from ? `${f.from}–${f.to}` : "", f.deep_h ? `deep ${num(f.deep_h)}` : "", f.rem_h ? `REM ${num(f.rem_h)}` : ""].filter(Boolean).join(" · ");
   if (b.layer === "screen") return Object.entries(f.apps || {}).map(([a, m]) => `${a} ${m} min`).join(" · ");
   if (b.layer === "place" && b.label === "travel") return f.km != null ? `${num(f.km)} km straight-line` : "";
   if (b.layer === "place") return f.guess ? "matched to your note; not saved yet"
@@ -868,7 +874,7 @@ function renderCalendar(d) {
     const place = day.blocks.some(b => b.layer === "place");
     const bodyEl = h("span.cal-body", day.blocks.map(b => blockEl(b, lo, hours => [
       h("span.blk-name", blkName(b)),
-      hours >= 0.9 ? h("span.blk-time", `${MARK[timeKind(b)]}${clock(b.start)}`) : null,
+      hours >= 0.9 ? h("span.blk-time", b.layer === "sleep" && b.facts?.part ? blkWhen(b) : `${MARK[timeKind(b)]}${clock(b.start)}`) : null,
     ], screen, place)));
     const has = day.summary || day.blocks.length || Object.keys(day.measured || {}).length;
     const cls = (has ? "" : ".empty") + (day.date === today ? ".today" : "");
@@ -882,10 +888,11 @@ function renderCalendar(d) {
     h("p.cal-key",
       h("span.key.meas", "Measured"), " by your watch, ",
       h("span.key.booked", "booked"), " from a confirmation email, ",
-      h("span.key.sleep", "sleep"), ", ", h("span.key.place", "where you were"), " (left edge) and ", h("span.key.screen", "screen time"), " (right edge) from your devices; ",
+      h("span.key.sleep", "sleep"), " (labelled when you woke and went to bed) and ", h("span.key.screen", "screen time"), " (right edge) from your devices; ",
       h("span.key", "solid"), " where you said the time, ",
       h("span.key.est", "~ estimated"), " from what you said, ",
       h("span.key.guess", "≈ placed"), " by the order you told it. Tap a day for its times."),
+    h("p.cal-key", h("span.key.place", "Green strip"), " down the left of each day: where your phone was. Each block is a place you stayed, the gaps are the trips between. Tap a day to see them by name, and name the ones it doesn't know."),
     h("p.cal-key", h("span.score.you", "7"), " your rating, when you give one · ", h("span.score.ai", "6"), " the assistant's, for how the day's time went toward your goals",
       avgText ? ` · Week average: ${avgText}` : ""));
 }
@@ -952,22 +959,25 @@ function daySheet(day) {
     measuredRows(day.measured),
     blocks.length ? dayTimeline(blocks) : null,
     times.length ? h("ul.times.sr-only", times) : null,
-    unnamedStays(day.date, blocks),
+    whereYouWere(day.date, blocks),
     day.summary ? md(day.summary) : empty(null, "No summary."),
     h("div", btn, more)));
 }
 
-// Stays the phone saw at no known place (half an hour or more), each with a
-// way to name it (POST /api/places/from-stay): the place joins the tree and
-// every stay there takes the name, so activities and travel times can use it.
+// Where the phone says you were that day (the green strip), each stay by
+// name; one at no known place (half an hour or more) can be named (POST
+// /api/places/from-stay): it joins the places tree and every stay there takes
+// the name, so activities and travel times can use it.
 const STAY_KINDS = [["food", "Food / café"], ["stay", "Where I sleep"], ["venue", "Venue / school / gym"],
   ["fly_site", "Fly site"], ["surf_spot", "Surf spot"], ["beach", "Beach"], ["viewpoint", "Viewpoint"],
   ["transit", "Transit"], ["other", "Other"]];
-function unnamedStays(date, blocks) {
-  const stays = blocks.filter(b => b.layer === "place" && b.label !== "travel" && !b.detail
-    && b.facts && b.facts.lat != null && blkEnd(b) - b.start >= 0.5);
+function whereYouWere(date, blocks) {
+  const stays = blocks.filter(b => b.layer === "place" && b.label !== "travel");
   if (!stays.length) return null;
-  return h("div.stack", h("div.faint", { style: { "font-size": "12.5px" } }, "Unnamed stays"), stays.map(b => {
+  return h("div.stack", h("div.faint", { style: { "font-size": "12.5px" } }, "Where you were (the green strip)"), stays.map(b => {
+    const label = b.detail ? `${b.detail}${b.facts?.guess ? " (from your note)" : ""}` : `somewhere unnamed, near ${num(b.facts?.lat, 3)}, ${num(b.facts?.lon, 3)}`;
+    const line = h("span", `${clock(b.start)}–${clock(blkEnd(b))} · ${label}`);
+    if (b.detail || !b.facts || b.facts.lat == null || blkEnd(b) - b.start < 0.5) return h("div", line);
     const res = h("div");
     const name = h("input.input", { placeholder: "What is it? e.g. the climbing gym", "aria-label": "Place name", maxlength: 80 });
     const kind = h("select.input", { "aria-label": "Kind of place" }, STAY_KINDS.map(([v, t]) => h("option", { value: v }, t)));
@@ -982,7 +992,7 @@ function unnamedStays(date, blocks) {
         render: r => { form.hidden = true; open.hidden = true; res.append(okMsg(r.message || "Saved.")); S.homeStale = true; },
       });
     });
-    return h("div", h("div.row.between", h("span", `${blkWhen(b)} · near ${num(b.facts.lat, 3)}, ${num(b.facts.lon, 3)}`), open), form, res);
+    return h("div", h("div.row.between", line, open), form, res);
   }));
 }
 
