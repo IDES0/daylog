@@ -446,3 +446,55 @@ def test_naming_a_stay_adds_the_place_and_names_its_stays(vault: Vault) -> None:
         )
     with pytest.raises(location_feed.StayNameError, match="Unknown kind"):
         location_feed.name_stay(vault, index, date(2026, 12, 3), 1.0, 1.0, "X", "town")
+
+
+# -- asking about spots it can't name (invented coordinates) --------------------------
+
+
+def _visit(day: str, a: str, b: str, lat: float, lon: float, **extra: Any) -> dict[str, Any]:
+    return {
+        "start": f"{day} {a}:00 -0600",
+        "end": f"{day} {b}:00 -0600",
+        "lat": lat,
+        "lon": lon,
+        **extra,
+    }
+
+
+def test_unnamed_spots_group_stays_and_put_recent_time_first() -> None:
+    by_day = {
+        date(2026, 11, 2): [_visit("2026-11-02", "08:00", "20:00", 45.0, 7.0)],  # long, a month ago
+        date(2026, 12, 6): [
+            _visit("2026-12-06", "11:00", "13:00", 45.5, 7.5),
+            _visit("2026-12-06", "14:00", "14:20", 45.6, 7.6),  # too short to ask about
+            _visit("2026-12-06", "15:00", "18:00", 45.4, 7.4, place="cafe", name="Cafe"),
+        ],
+        date(2026, 12, 7): [_visit("2026-12-07", "11:30", "13:30", 45.5005, 7.5005)],
+    }
+    spots = location_feed.unnamed_spots(by_day, today=date(2026, 12, 8))
+    assert [(round(s["lat"], 2), s["hours"], s["days"]) for s in spots] == [
+        (45.5, 4.0, ["2026-12-06", "2026-12-07"]),
+        (45.0, 12.0, ["2026-11-02"]),
+    ]
+    assert spots[0]["stays"][-1] == {
+        "date": "2026-12-07",
+        "from": "11:30",
+        "to": "13:30",
+        "hours": 2.0,
+    }
+    skipped = location_feed.unnamed_spots(
+        by_day, [{"lat": 45.5001, "lon": 7.5001}], today=date(2026, 12, 8)
+    )
+    assert [round(s["lat"], 2) for s in skipped] == [45.0]
+
+
+def test_a_skipped_spot_is_not_asked_about_again(vault: Vault) -> None:
+    vault.write_yaml(
+        location_feed.day_file(date(2026, 12, 7)),
+        {"visits": [_visit("2026-12-07", "09:00", "12:00", 45.5, 7.5)]},
+        "location: seed",
+    )
+    today = date(2026, 12, 8)
+    assert len(location_feed.spots_to_ask(vault, today)) == 1
+    location_feed.skip_spot(vault, 45.5, 7.5, today)
+    assert location_feed.spots_to_ask(vault, today) == []

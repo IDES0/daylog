@@ -5,13 +5,13 @@ import json
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from typing import Any
 
 import pytest
 
-from daylog import calendar_server, chat, daily, extract, journal_service, web
+from daylog import calendar_server, chat, daily, extract, journal_service, location_feed, web
 from daylog.runtime import tz
 from daylog.vault import Vault
 from daylog.webapp import api as webapi
@@ -477,3 +477,54 @@ def test_a_note_moves_to_another_day(
     assert vault.read_journal_entry(date(2026, 11, 30)) is None
     moved = vault.read_journal_entry(date(2026, 12, 2))
     assert moved is not None and moved.frontmatter["activities"][0]["type"] == "paraglide"
+
+
+def test_where_is_this_lists_unnamed_spots_and_skips_one(app: App, vault: Vault) -> None:
+    today = app.api._today()
+    day = today - timedelta(days=1)
+    vault.write_yaml(
+        location_feed.day_file(day),
+        {
+            "visits": [
+                {
+                    "start": f"{day} 09:00:00 -0600",
+                    "end": f"{day} 12:00:00 -0600",
+                    "lat": 45.5,
+                    "lon": 7.5,
+                }
+            ]
+        },
+        "location: seed",
+    )
+    assert _json(app, "GET", "/api/places/unnamed", signed_in=False)[0] == 401
+    status, body = _json(app, "GET", "/api/places/unnamed")
+    assert status == 200 and [s["hours"] for s in body["spots"]] == [3.0]
+    assert _json(app, "POST", "/api/places/skip-spot", {"lat": "x", "lon": 7.5})[0] == 400
+    assert (
+        _json(app, "POST", "/api/places/skip-spot", {"lat": 45.5, "lon": 7.5}, csrf=False)[0] == 403
+    )
+    assert _json(app, "POST", "/api/places/skip-spot", {"lat": 45.5, "lon": 7.5})[0] == 200
+    assert _json(app, "GET", "/api/places/unnamed")[1]["spots"] == []
+
+
+def test_heart_line_runs_4am_to_4am_on_the_days_axis() -> None:
+    d = date(2026, 12, 4)
+    line = webapi.heart_line(
+        d,
+        {
+            "heart": [
+                {"at": "2026-12-04 03:55:00 -0600", "avg": 50},
+                {"at": "2026-12-04 17:15:00 -0600", "avg": 140, "min": 130, "max": 150},
+            ]
+        },
+        {
+            "heart": [
+                {"at": "2026-12-05 01:00:00 -0600", "avg": 55},
+                {"at": "2026-12-05 04:30:00 -0600", "avg": 60},
+            ]
+        },
+    )
+    assert line == [[17.25, 140, 130, 150], [25.0, 55, 55, 55]]
+    assert webapi.heart_range(
+        {"heart_rate_min": 48.2, "heart_rate_avg": 80, "heart_rate_max": 171}
+    ) == {"min": 48, "avg": 80, "max": 171}

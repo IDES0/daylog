@@ -481,6 +481,7 @@ function renderCardStrip() {
 const sheet = $("#sheet");
 function openSheet(title, body) {
   $("#sheet-title").textContent = title;
+  sheet.classList.remove("wide");
   const b = $("#sheet-body");
   fill(b, body);
   b.scrollTop = 0;
@@ -609,9 +610,11 @@ function initHome() {
   const cal = card(5, "Week");
   const goals = card(6, "Goals");
   const next = card(7, "Next");
+  const where = card(2, "Where is this?");
+  where.hidden = true;
   const miles = card(8, "Milestones");
-  fill(root, hero, h("div.grid", h("div.col", today, cond, brief, cal), h("div.col", strip, stats, goals, next, miles)));
-  Object.assign(S, { hHero: hero, hToday: today, hBrief: brief, hStats: stats, hCal: cal, hGoals: goals, hNext: next, hMiles: miles });
+  fill(root, hero, h("div.grid", h("div.col", today, cond, brief, cal), h("div.col", strip, where, stats, goals, next, miles)));
+  Object.assign(S, { hWhere: where, hHero: hero, hToday: today, hBrief: brief, hStats: stats, hCal: cal, hGoals: goals, hNext: next, hMiles: miles });
   initConditions(cond);
   loadHome(false);
 }
@@ -622,6 +625,7 @@ async function loadHome(force) {
   parts.forEach(p => fill(p.body, skeleton()));
   fill(S.hStats.body, skeleton("tiles"));
   loadCalendar(null);
+  loadSpots();
   loadBrief();
   refreshOpenCards(true);
   try {
@@ -949,19 +953,192 @@ function measuredRows(m) {
   return rows.length ? h("dl.kv.measured", rows.flatMap(([k, v]) => [h("dt", k), h("dd", v)])) : null;
 }
 
+// A day opened from the calendar: across (lanes left to right, what happened
+// in order, the numbers) or down (the tall clock). The choice is remembered.
+const DAY_VIEW_KEY = "daylog.dayView";
 function daySheet(day) {
+  let mode = "across";
+  try { mode = localStorage.getItem(DAY_VIEW_KEY) || mode; } catch { /* private mode */ }
   const blocks = [...day.blocks].sort((a, b) => a.start - b.start);
   const times = blocks.map(b => h("li", `${blkWhen(b)} ${blkName(b)}${blkFacts(b) ? ` (${blkFacts(b)})` : ""}`));
   const more = h("div");
   const btn = h("button.btn", { type: "button", onclick: () => { btn.remove(); load(more, () => api(`/api/journal/${day.date}`), j => more.append(dayDetail(j, { summary: false, scores: false }))); } }, "Details & transcript");
+  const pick = h("div.seg", { role: "group", "aria-label": "Day layout" }, [["across", "Across"], ["down", "Down"]].map(([id, t]) =>
+    h("button", { type: "button", "aria-pressed": String(id === mode), onclick: () => { try { localStorage.setItem(DAY_VIEW_KEY, id); } catch { /* private mode */ } daySheet(day); } }, t)));
+  const across = mode === "across";
   openSheet(`${weekday(day.date)}, ${short(day.date)}`, h("div.stack-lg",
-    scoreRows(day),
-    measuredRows(day.measured),
-    blocks.length ? dayTimeline(blocks) : null,
+    h("div.row.between", scoreRows(day) || h("span"), blocks.length ? pick : null),
+    day.summary ? md(day.summary.replace(/^#{1,4}\s*\d{1,2}:\d{2}\s*$/gm, "").trim()) : empty(null, "No summary."),
+    across && (blocks.length || day.heart?.length) ? dayLanes(day, blocks) : null,
+    across ? h("div.day-split", blocks.length ? h("div", h("h3.label", "What happened, in order"), dayStory(blocks)) : null,
+      h("div", h("h3.label", "The day in numbers"), dayNumbers(day))) : null,
+    !across ? measuredRows(day.measured) : null,
+    !across && blocks.length ? dayTimeline(blocks) : null,
     times.length ? h("ul.times.sr-only", times) : null,
     whereYouWere(day.date, blocks),
-    day.summary ? md(day.summary) : empty(null, "No summary."),
     h("div", btn, more)));
+  sheet.classList.toggle("wide", across);
+}
+
+// Lanes left to right: sleep, activities, heart, where, screen. Tapping or
+// hovering anything says what it is on the line under them.
+function dayLanes(day, blocks) {
+  const heart = day.heart || [];
+  // The axis runs from the first thing that happened to the last; the heart
+  // line overnight is cut to it (the series covers it when nothing else does).
+  const done = blocks.filter(b => b.layer !== "sleep").flatMap(b => [b.start, blkEnd(b)]);
+  const ends = done.length ? done : heart.map(p => p[0]);
+  const wake = blocks.find(b => b.facts?.part === "wake"), bed = blocks.find(b => b.facts?.part === "bed");
+  if (wake) ends.push(wake.end - 0.75); if (bed) ends.push(bed.start + 0.75);
+  const lo = Math.max(4, Math.floor(Math.min(...ends, 8))), hi = Math.min(28, Math.ceil(Math.max(...ends, 20)));
+  const W = hi - lo, x = t => (Math.max(lo, Math.min(hi, t)) - lo) / W * 100;
+  const readout = h("div.lane-readout", { "aria-live": "polite" }, "Tap or hover anything for details.");
+  const say = text => () => { readout.textContent = text; };
+  const grid = () => { const g = []; for (let t = Math.ceil(lo); t <= hi; t += W > 14 ? 2 : 1) g.push(h("i.lane-grid", { style: { left: `${x(t)}%` } })); return g; };
+  // Roughly how much of a lane (%) a character of label takes: lanes are at
+  // least 40px an hour (they scroll on a phone), ~900px on a wide screen.
+  const charPct = 6.6 / Math.max(W * 40, 900) * 100;
+  const fits = (b, text) => x(blkEnd(b)) - x(b.start) >= text.length * charPct + 2;
+  const short = b => b.layer === "sleep" ? blkWhen(b) + (b.facts?.part === "wake" && b.facts.asleep_h != null ? ` · ${num(b.facts.asleep_h)} h` : "")
+    : b.layer === "screen" ? (b.source === "iphone" ? "iPhone" : "Mac") : b.layer === "place" ? (b.detail || "") : blkName(b);
+  const tell = b => `${blkWhen(b)} · ${blkName(b)}${b.layer === "activity" && b.detail ? ` — ${b.detail}` : ""}${blkFacts(b) ? ` · ${blkFacts(b)}` : ""}`;
+  const quiet = b => b.label === "travel" && b.facts?.minutes >= 30 && (b.facts.km || 0) / (b.facts.minutes / 60) < 4;
+  function lane(label, items, cls = "") {
+    let free = -1; // how far right the last outside label reaches (%)
+    const els = [];
+    for (const b of items) {
+      const left = x(b.start), width = Math.max(0.6, x(blkEnd(b)) - left), text = short(b);
+      const travel = b.layer === "place" && b.label === "travel";
+      const inside = !travel && text && fits(b, text);
+      const kind = b.layer === "sleep" ? ".sleep" : b.layer === "screen" ? ".screen" : b.layer === "place" ? (travel ? (quiet(b) ? ".travel.quiet" : ".travel") : ".place") : "";
+      const mark = ({ estimated: ".est", guessed: ".guess", booked: ".booked" })[timeKind(b)] || "";
+      const hue = b.layer === "sleep" ? 250 : b.layer === "place" ? 150 : b.layer === "screen" ? (b.source === "iphone" ? 330 : 25) : b.hue ?? 210;
+      els.push(h(`button.lb${kind}${mark}${b.facts?.training ? ".train" : ""}`, { type: "button", style: { left: `${left}%`, width: `${width}%`, "--h": String(hue) },
+        title: tell(b), onmouseenter: say(tell(b)), onfocus: say(tell(b)), onclick: say(tell(b)) }, inside ? text : ""));
+      if (!inside && text && !travel) {
+        const need = text.length * charPct + 1;
+        const at = b.facts?.part === "bed" ? left - need - 0.5 : left + width + 0.5;
+        const clear = !items.some(o => o !== b && x(o.start) < at + need && x(blkEnd(o)) > at);
+        if (clear && at > free && at >= 0 && at + need <= 100) { els.push(h("span.lb-out", { style: { left: `${at}%` } }, text)); free = at + need; }
+      }
+    }
+    return [h("span.lane-name", label), h(`div.lane${cls}`, grid(), els)];
+  }
+  // Activities that overlap go on rows of their own.
+  const rows = [];
+  for (const b of blocks.filter(b => b.layer === "activity")) {
+    const row = rows.find(r => blkEnd(r.at(-1)) <= b.start + 0.01);
+    row ? row.push(b) : rows.push([b]);
+  }
+  const axis = [];
+  for (let t = Math.ceil(lo); t <= hi; t += W > 14 ? 2 : 1) axis.push(h("span", { style: { left: `${x(t)}%` } }, pad(t % 24)));
+  const lanes = h("div.lanes", { style: { "--hours": String(W) } },
+    h("span"), h("div.lane-axis", axis),
+    lane("Sleep", blocks.filter(b => b.layer === "sleep")),
+    ...(rows.length ? rows : [[]]).flatMap((r, i) => lane(i ? "" : "Activities", r)),
+    heartLane(heart.filter(p => p[0] >= lo && p[0] <= hi), blocks.filter(b => b.layer === "activity" && b.source === "watch"), x, lo, hi, grid, say),
+    blocks.some(b => b.layer === "place") ? lane("Where", blocks.filter(b => b.layer === "place")) : null,
+    blocks.some(b => b.layer === "screen") ? lane("Screen", blocks.filter(b => b.layer === "screen"), ".thin") : null);
+  const scroll = h("div.lanes-scroll", lanes);
+  // On a narrow screen the lanes scroll: start at the morning.
+  if (wake) requestAnimationFrame(() => { scroll.scrollLeft = Math.max(0, (x(wake.end - 0.5) / 100) * (scroll.scrollWidth - 70)); });
+  return h("div.stack", scroll, readout);
+}
+
+// Heart rate through the day as a line (per 5 minutes, the band is each slot's
+// low to high), workouts shaded under it. Without the series, each workout's
+// average and peak.
+function heartLane(points, workouts, x, lo, hi, grid, say) {
+  const shade = workouts.map(b => h("i.lane-shade", { style: { left: `${x(b.start)}%`, width: `${x(blkEnd(b)) - x(b.start)}%` } }));
+  if (!points.length) {
+    const marks = workouts.filter(b => b.facts?.hr_avg).map(b => h("button.hr-mark", { type: "button", style: { left: `${x((b.start + blkEnd(b)) / 2)}%` },
+      onclick: say(`${blkName(b)}: ${b.facts.hr_avg} bpm average, ${b.facts.hr_max} peak`), onmouseenter: say(`${blkName(b)}: ${b.facts.hr_avg} bpm average, ${b.facts.hr_max} peak`) },
+      `♥ ${b.facts.hr_avg}·${b.facts.hr_max}`));
+    return [h("span.lane-name", "Heart"), h("div.lane.heart.none", grid(), shade, marks,
+      h("span.lane-hint", marks.length ? "" : "Heart rate through the day isn't coming in yet (see Settings → Health setup)."))];
+  }
+  const top = Math.max(130, ...points.map(p => p[3])), bottom = Math.min(50, ...points.map(p => p[2]));
+  const y = v => ((top - v) / (top - bottom) * 100).toFixed(2);
+  const X = t => (x(t) * 10).toFixed(1);
+  // Break the line where the watch was off for more than 20 minutes.
+  const runs = [];
+  for (const p of points) { const r = runs.at(-1); r && p[0] - r.at(-1)[0] <= 1 / 3 ? r.push(p) : runs.push([p]); }
+  const line = runs.map(r => `M${r.map(p => `${X(p[0])},${y(p[1])}`).join("L")}`).join("");
+  const band = runs.map(r => `M${r.map(p => `${X(p[0])},${y(p[3])}`).join("L")}L${[...r].reverse().map(p => `${X(p[0])},${y(p[2])}`).join("L")}Z`).join("");
+  const peak = points.reduce((a, p) => p[3] > a[3] ? p : a);
+  const svg = h("span.heart-svg");
+  svg.innerHTML = `<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+    ${[60, 100, 140].filter(v => v > bottom && v < top).map(v => `<line x1="0" x2="1000" y1="${y(v)}" y2="${y(v)}" class="hr-grid"/>`).join("")}
+    <path d="${band}" class="hr-band"/><path d="${line}" class="hr-line"/></svg>`;
+  const ticks = [60, 100, 140].filter(v => v > bottom && v < top).map(v => h("span.hr-tick", { style: { top: `${y(v)}%` } }, String(v)));
+  const cross = h("i.hr-cross", { hidden: true });
+  const lane = h("div.lane.heart", grid(), shade, svg, ticks, cross,
+    h("span.hr-peak", { style: { left: `${x(peak[0])}%`, top: `${y(peak[3])}%` } }, `${peak[3]}`));
+  const show = e => {
+    const r = lane.getBoundingClientRect();
+    const t = lo + (e.clientX - r.left) / r.width * (hi - lo);
+    const p = points.reduce((a, q) => Math.abs(q[0] - t) < Math.abs(a[0] - t) ? q : a);
+    if (Math.abs(p[0] - t) > 0.25) return;
+    cross.hidden = false; cross.style.left = `${x(p[0])}%`;
+    say(`${clock(p[0])} · heart ${p[1]} bpm (${p[2]}–${p[3]})`)();
+  };
+  lane.addEventListener("pointermove", show);
+  lane.addEventListener("pointerdown", show);
+  lane.addEventListener("pointerleave", () => { cross.hidden = true; });
+  return [h("span.lane-name", "Heart"), lane];
+}
+
+// What happened, in order: woke, each session, the places and trips the
+// phone saw, bed. A stay an activity was timed from isn't said twice.
+function dayStory(blocks) {
+  const items = [];
+  const timedFrom = blocks.filter(b => b.layer === "activity" && b.source === "phone");
+  for (const b of blocks) {
+    const end = blkEnd(b);
+    if (b.layer === "sleep") {
+      if (b.facts?.part === "wake") items.push({ t: b.end, hue: 250, what: "Woke up", more: blkFacts(b), tag: "watch" });
+      else if (b.facts?.part === "bed") items.push({ t: b.start, hue: 250, what: "Went to bed", tag: "watch" });
+    } else if (b.layer === "activity") {
+      const facts = blkFacts(b);
+      items.push({ t: b.start, end, hue: b.hue ?? 210, what: blkName(b), kind: timeKind(b),
+        more: [b.detail, facts.replace(/^(watch|timed by your phone)( · )?/, "")].filter(Boolean).join(" · "),
+        tag: b.source === "watch" ? "watch" : b.source === "phone" ? "phone" : b.time === "booked" ? "booked" : "" });
+    } else if (b.layer === "place" && b.label === "travel") {
+      if ((b.facts?.minutes || 0) < 15) continue;
+      const slow = (b.facts.km || 0) / (b.facts.minutes / 60) < 4 && b.facts.minutes >= 30;
+      items.push(slow ? { t: b.start, end, hue: 0, what: "Phone quiet", more: "no stays recorded here; not a drive" }
+        : { t: b.start, end, hue: 40, what: `On the move, ${travelTime(b.facts.minutes)}`, more: `${b.detail} · ${num(b.facts.km)} km`, tag: "phone" });
+    } else if (b.layer === "place") {
+      if (end - b.start < 1 / 3 || end >= 27.9 || timedFrom.some(a => Math.abs(a.start - b.start) < 0.03)) continue;
+      items.push({ t: b.start, end, hue: 150, what: b.detail ? `At ${b.detail}${b.facts?.guess ? "?" : ""}` : "Somewhere without a name",
+        more: b.facts?.guess ? "named from your note" : b.detail ? "" : "name it below", tag: "phone" });
+    }
+  }
+  items.sort((a, b) => a.t - b.t);
+  return h("ol.story", items.map(i => h("li",
+    h("span.story-t", `${MARK[i.kind] || ""}${clock(i.t)}${i.end ? `–${clock(i.end)}` : ""}`),
+    h("i.story-dot", { style: { "--h": String(i.hue) } }),
+    h("span", h("b", i.what.charAt(0).toUpperCase() + i.what.slice(1)), i.tag ? h(`span.story-tag.${i.tag}`, i.tag) : null,
+      i.kind === "estimated" || i.kind === "guessed" ? h("span.story-tag", "estimated") : null,
+      i.more ? h("span.story-more", i.more) : null))));
+}
+
+// The day's numbers as tiles: last night's sleep, heart, movement, screen.
+function dayNumbers(day) {
+  const m = day.measured || {}, r = day.heart_range || {};
+  const mins = x => x >= 60 ? `${Math.floor(x / 60)} h ${pad(Math.round(x % 60))}` : `${Math.round(x)} min`;
+  const tile = (k, v, unit, d, extra) => h("div.dtile", h("span.dtile-k", k), h("span.dtile-v", v, unit ? h("small", ` ${unit}`) : null), extra || null, d ? h("span.dtile-d", d) : null);
+  const range = r.min != null && r.max != null ? h("span.hr-range", { "aria-hidden": "true" },
+    h("i", { style: { left: `${(r.min - 40) / 1.4}%`, width: `${(r.max - r.min) / 1.4}%` } }),
+    r.avg != null ? h("b", { style: { left: `${(r.avg - 40) / 1.4}%` } }) : null) : null;
+  const tiles = [
+    m.sleep_h != null ? tile("Sleep (last night)", num(m.sleep_h), "h", [m.bed ? `${m.bed}–${m.wake}` : "", m.sleep_deep_h ? `deep ${num(m.sleep_deep_h)}` : "", m.sleep_rem_h ? `REM ${num(m.sleep_rem_h)}` : ""].filter(Boolean).join(" · ")) : null,
+    m.resting_hr != null || r.avg != null ? tile("Heart", m.resting_hr != null ? String(Math.round(m.resting_hr)) : String(r.avg), m.resting_hr != null ? "resting" : "avg",
+      [r.min != null ? `${r.min} low · ${r.avg} avg · ${r.max} high` : "", m.hrv != null ? `HRV ${Math.round(m.hrv)} ms` : ""].filter(Boolean).join(" · "), range) : null,
+    m.steps != null ? tile("Movement", Math.round(m.steps).toLocaleString(), "steps", [m.active_kcal != null ? `${Math.round(m.active_kcal)} active kcal` : "", m.exercise_min != null ? `${mins(m.exercise_min)} exercise` : "", m.workout_min != null ? `${m.workouts} workout${m.workouts === 1 ? "" : "s"}, ${mins(m.workout_min)}` : ""].filter(Boolean).join(" · ")) : null,
+    m.screen_min != null ? tile("Screen", mins(m.screen_min), "", [m.screen_iphone_min != null ? `iPhone ${mins(m.screen_iphone_min)}` : "", m.screen_mac_min != null ? `Mac ${mins(m.screen_mac_min)}` : ""].filter(Boolean).join(" · ")) : null,
+  ].filter(Boolean);
+  return tiles.length ? h("div.dtiles", tiles) : empty(null, "Nothing measured that day.");
 }
 
 // Where the phone says you were that day (the green strip), each stay by
@@ -983,7 +1160,10 @@ function whereYouWere(date, blocks) {
     const kind = h("select.input", { "aria-label": "Kind of place" }, STAY_KINDS.map(([v, t]) => h("option", { value: v }, t)));
     const save = h("button.btn.primary", { type: "button" }, "Save");
     const form = h("div.stack", { hidden: true }, name, h("div.btns", kind, save));
-    const open = h("button.btn.ghost", { type: "button", onclick: () => { form.hidden = !form.hidden; if (!form.hidden) name.focus(); } }, "Name it");
+    const open = h("button.btn.ghost", { type: "button", onclick: () => {
+      form.hidden = !form.hidden;
+      if (!form.hidden) { if (!form.dataset.map) { form.dataset.map = "1"; form.prepend(spotMap(b.facts.lat, b.facts.lon)); } name.focus(); }
+    } }, "Name it");
     save.addEventListener("click", () => {
       if (!name.value.trim()) { name.focus(); return; }
       runSlow({
@@ -994,6 +1174,98 @@ function whereYouWere(date, blocks) {
     });
     return h("div", h("div.row.between", line, open), form, res);
   }));
+}
+
+// A spot on a map: satellite by default (what's actually there), or the
+// street map; a dot where the phone was and a ring of about 50 m around it. Tiles
+// come from Esri (imagery) and OpenStreetMap, loaded by this browser only
+// when a spot is shown. Street View and Apple Maps open in their own apps.
+const MAP_TILES = {
+  sat: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+  map: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,
+};
+function spotMap(lat, lon) {
+  let z = 17, layer = "sat";
+  const view = h("div.spot-map", { role: "img", "aria-label": `Map around ${lat.toFixed(4)}, ${lon.toFixed(4)}` });
+  const credit = h("span.spot-credit");
+  function draw() {
+    const n = 2 ** z, r = lat * Math.PI / 180;
+    const fx = (lon + 180) / 360 * n, fy = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n;
+    const tx = Math.floor(fx), ty = Math.floor(fy);
+    const tiles = h("div.spot-tiles", { style: { left: `calc(50% - ${((fx - tx + 2) * 256).toFixed(1)}px)`, top: `calc(50% - ${((fy - ty + 1) * 256).toFixed(1)}px)` } });
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -2; dx <= 2; dx++) {
+      tiles.append(h("img", { src: MAP_TILES[layer](z, (tx + dx + n) % n, ty + dy), alt: "", loading: "lazy", draggable: "false",
+        style: { left: `${(dx + 2) * 256}px`, top: `${(dy + 1) * 256}px` } }));
+    }
+    const metresPerPx = 156543.03 * Math.cos(r) / n;
+    const ring = Math.max(14, 2 * 50 / metresPerPx); // about how sure a phone fix is
+    fill(view, tiles, h("i.spot-ring", { style: { width: `${ring}px`, height: `${ring}px` } }), h("i.spot-dot"));
+    credit.textContent = layer === "sat" ? "Imagery © Esri" : "© OpenStreetMap";
+  }
+  draw();
+  const zoom = d => h("button.btn.ghost.sm", { type: "button", "aria-label": d > 0 ? "Zoom in" : "Zoom out", onclick: () => { z = Math.min(19, Math.max(13, z + d)); draw(); } }, d > 0 ? "+" : "−");
+  const ll = `${lat.toFixed(6)},${lon.toFixed(6)}`;
+  return h("div.stack.spot",
+    view,
+    h("div.row.between.wrap",
+      h("div.row", seg([["sat", "Satellite"], ["map", "Map"]], layer, v => { layer = v; draw(); }, "Map style"), zoom(-1), zoom(1)),
+      h("div.row",
+        h("a.btn.ghost.sm", { href: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll}`, target: "_blank", rel: "noopener" }, "Street View"),
+        h("a.btn.ghost.sm", { href: `https://maps.apple.com/?ll=${ll}&q=${encodeURIComponent("This spot")}&t=k`, target: "_blank", rel: "noopener" }, "Open in Maps"))),
+    credit);
+}
+
+// "Where is this?" on Home: one spot at a time that the phone kept stopping
+// at and that has no name (GET /api/places/unnamed), with a map to jog the
+// memory. Name it, say it isn't worth naming, or Later (three days).
+const SPOT_LATER_KEY = "daylog.spotsLater";
+async function loadSpots() {
+  const c = S.hWhere;
+  if (!c) return;
+  let later = 0;
+  try { later = +(localStorage.getItem(SPOT_LATER_KEY) || 0); } catch { /* private mode */ }
+  if (Date.now() < later) { c.hidden = true; return; }
+  try {
+    const d = await api("/api/places/unnamed");
+    S.spots = d.spots || []; S.spotAt = 0;
+    drawSpot();
+  } catch { c.hidden = true; }
+}
+function drawSpot() {
+  const c = S.hWhere, sp = (S.spots || [])[S.spotAt];
+  if (!sp) { c.hidden = true; return; }
+  c.hidden = false;
+  const done = () => { S.spots.splice(S.spotAt, 1); S.spotAt = 0; drawSpot(); };
+  fill(c.body, spotAsk(sp, done, S.spots.length > 1 ? () => { S.spotAt = (S.spotAt + 1) % S.spots.length; drawSpot(); } : null));
+}
+function spotAsk(sp, done, another) {
+  const last = sp.stays[sp.stays.length - 1];
+  const hours = sp.hours >= 1 ? `${num(sp.hours)} h` : `${Math.round(sp.hours * 60)} min`;
+  const lede = `Your phone stopped here on ${sp.days.length} day${sp.days.length === 1 ? "" : "s"}, ${hours} in all. What is it?`;
+  const stays = h("ul.spot-stays", sp.stays.slice(-3).reverse().map(st => h("li", `${weekday(st.date, 3)} ${short(st.date)} · ${st.from}–${st.to}`)));
+  const res = h("div");
+  const name = h("input.input", { placeholder: "e.g. the flight school, my Airbnb", "aria-label": "Place name", maxlength: 80 });
+  const kind = h("select.input", { "aria-label": "Kind of place" }, STAY_KINDS.map(([v, t]) => h("option", { value: v }, t)));
+  const save = h("button.btn.primary", { type: "button" }, "Save");
+  save.addEventListener("click", () => {
+    if (!name.value.trim()) { name.focus(); return; }
+    runSlow({
+      target: res, button: save, label: "Saving the place…",
+      call: () => post("/api/places/from-stay", { date: last.date, lat: sp.lat, lon: sp.lon, name: name.value.trim(), kind: kind.value }),
+      render: r => { res.append(okMsg(r.message || "Saved.")); S.homeStale = true; setTimeout(done, 1400); },
+    });
+  });
+  const skip = h("button.btn.ghost", { type: "button", onclick: () => runSlow({
+    target: res, button: skip, label: "…",
+    call: () => post("/api/places/skip-spot", { lat: sp.lat, lon: sp.lon }),
+    render: () => done(),
+  }) }, "Not worth naming");
+  const later = h("button.btn.ghost", { type: "button", onclick: () => {
+    try { localStorage.setItem(SPOT_LATER_KEY, String(Date.now() + 3 * 864e5)); } catch { /* private mode */ }
+    S.hWhere.hidden = true;
+  } }, "Later");
+  return h("div.stack", h("p.muted", lede), spotMap(sp.lat, sp.lon), stays,
+    name, h("div.btns", kind, save), h("div.btns", skip, another ? h("button.btn.ghost", { type: "button", onclick: another }, "Another") : null, later), res);
 }
 
 // ================================================================ LOG

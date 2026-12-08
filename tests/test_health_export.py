@@ -393,3 +393,38 @@ def test_ios_screen_time_lines_with_times_in_brackets() -> None:
     day = health.merge_records({}, batch.days[TODAY])
     # The website isn't added on top of Safari's time.
     assert sum(measures.screen_minutes(day)["iphone"].values()) == 116.8
+
+
+def _minutes(day: str, readings: list[tuple[str, float]]) -> dict[str, Any]:
+    return {
+        "name": "heart_rate",
+        "units": "count/min",
+        "data": [
+            {"date": f"{day} {t}:00 -0600", "Min": bpm - 3, "Avg": bpm, "Max": bpm + 4}
+            for t, bpm in readings
+        ],
+    }
+
+
+def test_heart_rate_through_the_day_is_kept_per_five_minutes(vault: Vault) -> None:
+    hr = _minutes("2026-11-20", [("09:01", 70), ("09:03", 80), ("09:07", 90), ("17:16", 140)])
+    batch = health.parse_export(_hae([hr]))
+    # A day's min/avg/max stay with the Day-grouped export.
+    assert "heart_rate_avg" not in batch.daily.get(date(2026, 11, 20), {})
+    beats = batch.days[date(2026, 11, 20)]["heart"]
+    assert beats == [
+        {"at": "2026-11-20 09:00:00 -0600", "avg": 75, "min": 67, "max": 84},
+        {"at": "2026-11-20 09:05:00 -0600", "avg": 90, "min": 87, "max": 94},
+        {"at": "2026-11-20 17:15:00 -0600", "avg": 140, "min": 137, "max": 144},
+    ]
+    merged = health.merge_records(
+        {"heart": beats},
+        {"heart": [{"at": "2026-11-20 09:05:00 -0600", "avg": 91, "min": 88, "max": 95}]},
+    )
+    assert [r["avg"] for r in merged["heart"]] == [75, 91, 140]  # a re-sent slot replaces
+
+
+def test_day_or_hour_grouped_heart_rate_stays_daily_numbers() -> None:
+    batch = health.parse_export(_hae([HR]))
+    assert "heart" not in batch.days.get(date(2026, 11, 20), {})
+    assert batch.daily[date(2026, 11, 20)]["heart_rate_max"] == 171

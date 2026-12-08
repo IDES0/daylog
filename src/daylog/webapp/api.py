@@ -161,6 +161,35 @@ def body_limit(path: str) -> int:
     return MAX_VOICE_BYTES if path == "/api/voice" else MAX_JSON_BYTES
 
 
+def heart_line(
+    day: date, records: Mapping[str, Any] | None, after: Mapping[str, Any] | None
+) -> list[list[float]]:
+    """The day's heart rate per 5 minutes, 4am to 4am: [[hour, avg, min, max]],
+    hours on the day's axis (past 24 is after midnight)."""
+    out: list[list[float]] = []
+    for recs in (records, after):
+        for r in (recs or {}).get("heart") or []:
+            moment = health.wall(r.get("at"))
+            if moment is None or not isinstance(r.get("avg"), int | float):
+                continue
+            hour = measures.clock_hours(moment, day)
+            if timeline.DAY_START <= hour < timeline.DAY_END:
+                out.append(
+                    [round(hour, 3), r["avg"], r.get("min", r["avg"]), r.get("max", r["avg"])]
+                )
+    return sorted(out)
+
+
+def heart_range(daily: Mapping[str, Any] | None) -> dict[str, float]:
+    """The day's lowest, average and highest heart rate, from the daily export."""
+    out: dict[str, float] = {}
+    for key in ("min", "avg", "max"):
+        value = (daily or {}).get(f"heart_rate_{key}")
+        if isinstance(value, int | float):
+            out[key] = round(value)
+    return out
+
+
 def plain(value: Any) -> Any:
     """Vault data (ruamel maps, dates) as JSON-ready values."""
     if isinstance(value, datetime | date):
@@ -265,6 +294,7 @@ class Api:
             (r"/api/plan", self.plan),
             (r"/api/trail", self.trail),
             (r"/api/places", self.places),
+            (r"/api/places/unnamed", self.unnamed_spots),
             (r"/api/places/([A-Za-z0-9_.-]+)", self.place),
             (r"/api/wishlist", self.wishlist),
             (r"/api/rankings", self.rankings),
@@ -281,6 +311,7 @@ class Api:
             (r"/api/reconcile", self.reconcile),
             (r"/api/journal/(\d{4}-\d{2}-\d{2})/move", self.move_note),
             (r"/api/places/from-stay", self.name_stay),
+            (r"/api/places/skip-spot", self.skip_spot),
             (r"/api/chat", self.chat_send),
             (r"/api/chat/reset", self.chat_reset),
             (r"/api/push/subscribe", self.push_subscribe),
@@ -531,6 +562,8 @@ class Api:
                     "measured": health_stats.day_numbers(
                         health.for_day(numbers, d), measured.get(d)
                     ),
+                    "heart": heart_line(d, measured.get(d), measured.get(d + timedelta(days=1))),
+                    "heart_range": heart_range(health.for_day(numbers, d)),
                     **day_scores(entry.frontmatter if entry else None),
                 }
             )
@@ -669,6 +702,23 @@ class Api:
             raise ApiError(409, "cant_name", str(exc)) from exc
         message = f"Saved. {named} stay{'s' * (named != 1)} there now carry the name."
         return 200, {"id": place_id, "named": named, "message": message}
+
+    def unnamed_spots(self, req: Request, m: re.Match[str]) -> Reply:
+        """Spots the phone kept stopping at with no name, for the "Where is
+        this?" card (location_feed.unnamed_spots)."""
+        return 200, {"spots": location_feed.spots_to_ask(self._vault(), self._today())}
+
+    def skip_spot(self, req: Request, m: re.Match[str]) -> Reply:
+        """Stop asking about a spot: the user's own tap, written at once."""
+        data = self._json(req)
+        raw = (data.get("lat"), data.get("lon"))
+        if not all(isinstance(x, int | float) and not isinstance(x, bool) for x in raw):
+            raise ApiError(400, "bad_coords", "'lat' and 'lon' must be numbers.")
+        lat, lon = float(raw[0]), float(raw[1])  # type: ignore[arg-type]
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ApiError(400, "bad_coords", "Those coordinates aren't on Earth.")
+        location_feed.skip_spot(self._vault(), lat, lon, self._today())
+        return 200, {"message": "Won't ask about that spot again."}
 
     def move_note(self, req: Request, m: re.Match[str]) -> Reply:
         """Move one note to the day it was about (journal_move.py). The user's own

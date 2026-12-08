@@ -353,7 +353,14 @@ the measurements are the source of truth for when and how long:
   woke and carries the night's hours, the evening piece with when you went
   to bed), and screen time as a strip at each column's
   edge (Mac and iPhone, coalesced into stretches; a tap lists the top apps
-  and sites). A day's sheet lists its measured numbers.
+  and sites). Tapping a day opens it **across**: lanes left to right
+  (sleep, activities, heart, where, screen; scrolling sideways on a phone,
+  a tap on anything says what it is), the heart lane a line of your heart
+  rate per 5 minutes with workouts shaded (when Health Auto Export sends
+  it by the minute; until then each workout's average and peak), then what
+  happened in order (woke, sessions, places, trips, "phone quiet" gaps,
+  bed) beside the day's numbers. **Down** switches to the tall clock; the
+  choice is remembered.
 - **Health tab** (`GET /api/health?days=`): sleep (bed → wake per night,
   stages), resting HR and HRV against their 28-day usual, steps, exercise
   and workouts by kind, screen time per device with the top apps and sites,
@@ -381,7 +388,13 @@ look them up. Raw points never reach the vault. They also:
   and chat use instead of guesses.
 
 An unnamed stay of half an hour or more can be named from that day on the
-calendar ("Name it"): it becomes a place and every stay there takes the name.
+calendar ("Name it", with a satellite / street map of the spot and a Street
+View link): it becomes a place and every stay there takes the name. Home
+asks about one such spot at a time ("Where is this?": the one you've spent
+the most recent time at, with its map and when you were there): name it,
+"Not worth naming" (never asked again), or Later (three days). The map
+tiles (Esri imagery, OpenStreetMap) load in your browser only when a spot
+is shown.
 
 ### Drafts you send yourself
 When you ask chat for a message to someone, or the brief has one worth

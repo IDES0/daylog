@@ -18,7 +18,9 @@ Daily numbers go to `health.yaml` (date -> {metric: number}), as before.
 Timed records go to one file per day, `health/days/YYYY-MM-DD.yaml`:
 `sleep` (filed under the morning you woke), `workouts` and `screen` (under
 the day they started; a screen session crossing midnight is split),
-`screen_events` and `screen_totals` (device, app, minutes). Times are kept
+`screen_events` and `screen_totals` (device, app, minutes), and `heart`
+(heart rate through the day per 5 minutes, when the export sends it finer
+than a day: {at, avg, min, max}). Times are kept
 as the device's wall clock with its offset ("2026-11-20 06:12:00 -0600"),
 so a day abroad reads in local time.
 
@@ -75,7 +77,9 @@ _SUMMED = {
 }
 _ASLEEP_STAGES = {"asleep", "core", "deep", "rem", "unspecified"}
 
-KINDS = ("sleep", "workouts", "screen", "screen_events", "screen_totals")
+KINDS = ("sleep", "workouts", "screen", "screen_events", "screen_totals", "heart")
+HEART_BUCKET_MIN = 5  # heart readings through the day are kept per 5 minutes
+MAX_DAY_HEART = 24 * 60 // HEART_BUCKET_MIN
 
 _LOCK = threading.Lock()
 
@@ -282,6 +286,8 @@ def _add_metric(batch: Batch, metric: dict[str, Any]) -> None:
         batch.units[name] = str(metric["units"])[:24]
     values: dict[date, list[float]] = defaultdict(list)
     extra: dict[str, dict[date, list[float]]] = defaultdict(lambda: defaultdict(list))
+    if name == "heart_rate" and _add_heart_series(batch, entries):
+        return
     for entry in entries:
         if not isinstance(entry, dict) or (day := _metric_day(entry)) is None:
             continue
@@ -600,6 +606,51 @@ def _add_screen_totals(batch: Batch, data: Any, today: date) -> None:
             batch.ignored.append(f"screen total {app or '?'}")
 
 
+def _add_heart_series(batch: Batch, entries: list[Any]) -> bool:
+    """Heart rate through the day, when the export sends it finer than an
+    hour (time grouping Minutes, or raw readings): kept per 5 minutes in the day
+    file as {at, avg, min, max}, for the line on the day view. The day's
+    min / avg / max keep coming from the Day-grouped export, so a day of
+    workout-dense readings doesn't skew the average. False when the export
+    is one reading per day: the daily numbers are read as before."""
+    per_day: dict[date, int] = defaultdict(int)
+    between_hours = False
+    for e in entries:
+        if isinstance(e, dict) and (d := _metric_day(e)) is not None:
+            per_day[d] += 1
+            moment = wall(e.get("date"))
+            between_hours = between_hours or bool(moment and moment.minute)
+    # Day- or hour-grouped exports are daily numbers, as before.
+    if not per_day or not (between_hours or max(per_day.values()) > 24):
+        return False
+    buckets: dict[str, dict[str, list[float]]] = {}
+    for e in entries:
+        if not isinstance(e, dict) or not (text := stamp(e.get("date"))):
+            continue
+        moment = wall(text)
+        avg = _number(e.get("Avg", e.get("qty")))
+        if moment is None or avg is None:
+            continue
+        minute = moment.minute - moment.minute % HEART_BUCKET_MIN
+        at = f"{moment:%Y-%m-%d %H}:{minute:02d}:00{text[19:]}"
+        b = buckets.setdefault(at, {"avg": [], "min": [], "max": []})
+        b["avg"].append(avg)
+        b["min"].append(_number(e.get("Min")) or avg)
+        b["max"].append(_number(e.get("Max")) or avg)
+    for at, b in buckets.items():
+        batch.add(
+            date.fromisoformat(at[:10]),
+            "heart",
+            {
+                "at": at,
+                "avg": round(sum(b["avg"]) / len(b["avg"])),
+                "min": round(min(b["min"])),
+                "max": round(max(b["max"])),
+            },
+        )
+    return True
+
+
 def parse_export(data: dict[str, Any], today: date | None = None) -> Batch:
     """A Health Auto Export / screen-time payload, sorted into days. Raises HealthError."""
     batch = Batch()
@@ -717,6 +768,12 @@ def merge_records(existing: Any, new: dict[str, list[dict[str, Any]]]) -> dict[s
                 events.append(e)
                 seen.add(tuple(sorted(e.items())))
         out["screen_events"] = _sorted(events, "at")[-MAX_DAY_SCREEN:]
+    if new.get("heart"):
+        # Keyed by the 5-minute slot: a later export of the same slot replaces it.
+        slots = {r.get("at"): r for r in out.get("heart", [])}
+        for r in new["heart"]:
+            slots[r["at"]] = r
+        out["heart"] = _sorted(list(slots.values()), "at")[-MAX_DAY_HEART:]
     if new.get("screen_totals"):
         # A device's totals for a day are replaced whole: the latest post knows the day best.
         devices = {t["device"] for t in new["screen_totals"]}
@@ -751,6 +808,7 @@ _NOUNS = {
     "screen": "screen session",
     "screen_events": "screen event",
     "screen_totals": "app total",
+    "heart": "heart-rate reading",
 }
 
 
