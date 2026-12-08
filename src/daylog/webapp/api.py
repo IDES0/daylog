@@ -45,6 +45,7 @@ from daylog import (
     health,
     health_stats,
     itinerary,
+    journal_move,
     journal_service,
     llm,
     location_feed,
@@ -278,6 +279,7 @@ class Api:
             (r"/api/log", self.log),
             (r"/api/voice", self.voice),
             (r"/api/reconcile", self.reconcile),
+            (r"/api/journal/(\d{4}-\d{2}-\d{2})/move", self.move_note),
             (r"/api/chat", self.chat_send),
             (r"/api/chat/reset", self.chat_reset),
             (r"/api/push/subscribe", self.push_subscribe),
@@ -634,7 +636,30 @@ class Api:
         entry = self._vault().read_journal_entry(day)
         if entry is None:
             raise ApiError(404, "not_found", f"No entry for {day.isoformat()}.")
-        return 200, {**self._day(day, entry), "transcript": entry.transcript}
+        told = [
+            {"index": i, "heading": n.heading, "text": n.text}
+            for i, n in enumerate(journal_move.notes(entry))
+        ]
+        return 200, {**self._day(day, entry), "transcript": entry.transcript, "told": told}
+
+    def move_note(self, req: Request, m: re.Match[str]) -> Reply:
+        """Move one note to the day it was about (journal_move.py). The user's own
+        tap on a named note and day, so it's written without a confirm card."""
+        source = _date(m.group(1))
+        data = self._json(req)
+        index = data.get("index")
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise ApiError(400, "bad_index", "Say which note to move ('index').")
+        heading = data.get("heading")
+        if heading is not None and not isinstance(heading, str):
+            raise ApiError(400, "bad_heading", "'heading' is the note's HH:MM.")
+        target = self._past_day(data.get("to"))
+        v = self._vault()
+        try:
+            message = journal_move.move_note(v, source, index, heading, target)
+        except journal_move.MoveError as exc:
+            raise ApiError(409, "cant_move", str(exc)) from exc
+        return 200, {"message": message, "from": source.isoformat(), "to": target.isoformat()}
 
     def log(self, req: Request, m: re.Match[str]) -> Reply:
         data = self._json(req)

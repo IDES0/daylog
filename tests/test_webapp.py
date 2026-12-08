@@ -440,3 +440,40 @@ def test_calendar_and_journal_show_both_day_scores(app: App, vault: Vault) -> No
 
     status, one = _json(app, "GET", "/api/journal/2026-10-01")
     assert one["rating"]["score"] == 8 and one["assessment"]["score"] == 6
+
+
+def test_a_note_moves_to_another_day(
+    app: App, vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault.write_journal_entry(
+        datetime(2026, 11, 30, 7, 33),
+        {"activities": [{"type": "paraglide", "hours": 2}]},
+        "met my instructor",
+        "Met the instructor.",
+    )
+    status, day = _json(app, "GET", "/api/journal/2026-11-30")
+    assert status == 200
+    assert day["told"] == [{"index": 0, "heading": "07:33", "text": "met my instructor"}]
+
+    status, body = _json(
+        app, "POST", "/api/journal/2026-11-30/move", {"index": 0, "to": "3000-01-01"}
+    )
+    assert (status, body["error"]) == (400, "bad_date")
+    status, body = _json(
+        app,
+        "POST",
+        "/api/journal/2026-11-30/move",
+        {"index": 0, "heading": "09:00", "to": "2026-12-02"},
+    )
+    assert (status, body["error"]) == (409, "cant_move")
+
+    status, body = _json(
+        app,
+        "POST",
+        "/api/journal/2026-11-30/move",
+        {"index": 0, "heading": "07:33", "to": "2026-12-02"},
+    )
+    assert status == 200 and body["to"] == "2026-12-02"
+    assert vault.read_journal_entry(date(2026, 11, 30)) is None
+    moved = vault.read_journal_entry(date(2026, 12, 2))
+    assert moved is not None and moved.frontmatter["activities"][0]["type"] == "paraglide"

@@ -59,6 +59,10 @@ How you change things:
   (`propose_goal_edit`), trips (`propose_itinerary_change`). Look the
   record up first so ids and indexes are right. If a proposal comes back
   "Can't propose that", fix it or tell the user why.
+- A note filed on the wrong day ("that last note was about Tuesday") is
+  one `propose_note_move`, never a string of journal edits removing its
+  pieces: the note moves whole and both days are rebuilt from their notes.
+  Read both days first; if it's unclear which note or day, ask.
 - A journal item's `place_mention` is a name waiting to be researched. If
   the user says it isn't a real place worth tracking, propose a journal
   edit setting `place_mention` and `place_kind` to null — don't promise

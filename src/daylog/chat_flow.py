@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from daylog import booking, chat, edits, itinerary, rank_flow
+from daylog import booking, chat, edits, itinerary, journal_move, rank_flow
 from daylog.vault import Vault
 
 
@@ -61,6 +61,9 @@ def apply_edit(v: Vault, proposal: dict[str, Any], today: date) -> str:
         outcome = edits.edit_journal(entry.frontmatter, proposal, known)
         v.rewrite_journal_entry(day, entry.frontmatter, f"journal: {day.isoformat()} (edit)")
         return f"{day.isoformat()}: {outcome}"
+    if kind == "move_note":
+        p = chat.note_move_plan(v, proposal, today)
+        return journal_move.move_note(v, p.source, int(proposal["index"]), p.heading, p.target)
     if kind == "location":
         location = v.read_location()
         outcome = edits.edit_location(location, proposal)

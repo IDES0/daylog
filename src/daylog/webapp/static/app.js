@@ -1225,10 +1225,40 @@ function dayDetail(j, { summary, scores = true }) {
     (j.activities || []).length ? h("div.chips", j.activities.map(a => h("span.chip", actText(a)))) : null,
     kv.childNodes.length ? kv : null,
     summary && j.summary ? md(j.summary) : null,
-    j.transcript ? h("details.transcript", h("summary", "Transcript"), h("blockquote", j.transcript)) : null,
+    (j.told || []).length ? h("details.transcript", h("summary", "Transcript"), j.told.map(n => toldNote(j.date, n)))
+      : j.transcript ? h("details.transcript", h("summary", "Transcript"), h("blockquote", j.transcript)) : null,
     h("div.btns", rbtn), recon,
   ]);
   return out;
+}
+
+// One note of a day, with a way to move it to the day it was really about
+// (POST /api/journal/<date>/move): its words move and both days are rebuilt.
+function toldNote(day, n) {
+  const res = h("div");
+  const when = h("input.input", { type: "date", max: todayIso(), value: day, "aria-label": "Day this note belongs to", style: { "max-width": "11em" } });
+  const go = h("button.btn.primary", { type: "button" }, "Move");
+  const form = h("div.btns", { hidden: true }, when, go);
+  const open = h("button.btn.ghost", { type: "button", onclick: () => { form.hidden = !form.hidden; } }, "Move to another day");
+  go.addEventListener("click", () => {
+    const to = when.value;
+    if (!to || to === day) { fill(res, h("p.muted", "Pick the day this note was about.")); return; }
+    const what = n.heading ? `the ${n.heading} note` : "this note";
+    if (!confirm(`Move ${what} from ${weekday(day, 3)} ${short(day)} to ${weekday(to, 3)} ${short(to)}? Both days are rebuilt from their notes.`)) return;
+    runSlow({
+      target: res, button: go, label: "Moving the note and rebuilding both days…",
+      call: () => post(`/api/journal/${day}/move`, { index: n.index, heading: n.heading, to }),
+      render: r => {
+        form.hidden = true; open.hidden = true;
+        res.append(okMsg(r.message || "Moved."));
+        S.homeStale = true;
+        if (S.lRecent) setTimeout(loadRecent, 2500);
+      },
+    });
+  });
+  return h("div", { style: { "margin-top": "8px" } },
+    n.heading ? h("div.faint.num", { style: { "font-size": "12.5px" } }, n.heading) : null,
+    h("blockquote", n.text), h("div.btns", open), form, res);
 }
 
 // ================================================================ CHAT
