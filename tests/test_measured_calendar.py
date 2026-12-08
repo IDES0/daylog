@@ -447,3 +447,25 @@ def test_the_place_strip_is_consolidated() -> None:
     assert [b.detail for b in strip] == ["", "", "Corner Diner", ""]
     # The phone drew the drive; the told one isn't drawn beside it.
     assert not by_layer(blocks, "activity")
+
+
+def test_a_split_night_says_when_you_woke_and_when_you_went_to_bed() -> None:
+    last_night = {
+        "start": "2026-11-19 23:40:00 -0600",
+        "end": "2026-11-20 06:52:00 -0600",
+        "asleep_h": 6.8,
+        "deep_h": 1.1,
+    }
+    tonight = {
+        "start": "2026-11-21 00:48:00 -0600",
+        "end": "2026-11-21 07:10:00 -0600",
+        "asleep_h": 6.0,
+    }
+    sleep = by_layer(
+        timeline.day_blocks({}, {"sleep": [last_night]}, {"sleep": [tonight]}, None, DAY), "sleep"
+    )
+    woke, bed = sorted(sleep, key=lambda b: b.start)
+    assert (woke.start, woke.facts["part"], woke.facts["to"]) == (4.0, "wake", "06:52")
+    assert woke.facts["asleep_h"] == 6.8  # the night's numbers sit on the morning
+    assert (bed.end, bed.facts["part"], bed.facts["from"]) == (28.0, "bed", "00:48")
+    assert "asleep_h" not in bed.facts  # tonight's hours are tomorrow's
