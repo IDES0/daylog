@@ -46,10 +46,17 @@ review and chat read the same numbers.
    just replaces it), every hour. Turn **off** route data and workout
    metrics (heart-rate series): the calendar only needs start, end, kind
    and the totals, and the payload stays small.
-4. Backfill: **Manual Export** with a start date as far back as you like,
+4. **Heart rate through the day** (the line on a day's view): one more
+   REST API automation, same URL, JSON, version 2, Data type *Health
+   Metrics* with **only Heart Rate** picked, Aggregation / time grouping
+   **Minutes**, Date range **Today**, every hour. Readings are kept per 5
+   minutes in the day's file; the day's low / average / high keep coming
+   from the Day-grouped automation above. To fill past days, run it once as
+   a Manual Export (Heart Rate only, Minutes) from a start date.
+5. Backfill: **Manual Export** with a start date as far back as you like,
    to the same URL, once for metrics and once for workouts. It is safe to
    repeat.
-5. Check: the app shows the reply text, e.g. `saved 7 days of numbers, 7
+6. Check: the app shows the reply text, e.g. `saved 7 days of numbers, 7
    nights of sleep, 3 workouts for 2026-11-16..2026-11-22`. Anything it couldn't
    read is listed after `ignored:`.
 

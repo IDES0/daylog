@@ -78,6 +78,8 @@ The status site is the app, and the only interface (Telegram was retired on
 ### Journal
 - `GET /api/journal?from=YYYY-MM-DD&to=YYYY-MM-DD` → `{"days": [{"date", "summary", "activities", "meals", "felt", "milestones", "location", "notes": <count of ### HH:MM notes>}]}` (default: last 14 days, newest first)
 - `GET /api/journal/{date}` → one day incl. `"transcript"` (verbatim). and `"told"`: its notes, `[{"index", "heading": "HH:MM" or "", "text"}]`.
+- `GET /api/places/unnamed` → `{"spots": [{"lat", "lon", "hours", "days": ["YYYY-MM-DD"], "stays": [{"date", "from", "to", "hours"}]}]}`: spots the phone stopped at over the last 30 days with no name (stays grouped within ~250 m, at least 45 min in all), up to 5, by time spent with a week ago counting half (location_feed.unnamed_spots). Feeds Home's "Where is this?" card.
+- `POST /api/places/skip-spot` `{"lat", "lon"}` → `{"message"}`: stop asking about that spot (and anything within ~250 m); kept in `location/skipped.yaml`. 400 for bad coordinates.
 - `POST /api/places/from-stay` `{"date", "lat", "lon", "name", "kind"}` → `{"id", "named", "message"}`: names a spot the phone stayed at (location_feed.name_stay). `kind` is one of stay, food, venue, fly_site, surf_spot, wave_pool, wind_spot, dive_site, beach, viewpoint, hike, transit, other. 409 `cant_name` when the spot is already a place (within ~250 m), the name is empty or the kind unknown; 400 for bad coordinates or a future date.
 - `POST /api/journal/{date}/move` `{"index", "heading"?, "to": "YYYY-MM-DD"}` → `{"message", "from", "to"}`: moves one note to the day it was about and rebuilds both days from their notes (journal_move.py). The user's own tap, so no confirm card. `heading`, if sent, must still match note `index` (409 `cant_move` otherwise, and for a note already on that day); `to` can't be in the future (400). Synchronous: up to two extractions.
 - `POST /api/log` `{"text": "…", "date": "YYYY-MM-DD"|null}` → runs the same
@@ -254,6 +256,7 @@ The You tab's Booking screen; see booking.py and the README.
 ### Shapes
 - `GET /api/home`: `where` is null when no location is known; `next` is at
   most 8 legs; goal `progress`/`target` are numbers or null.
+- `GET /api/calendar`: each day also has `"heart"`: `[[hour, avg, min, max]]` per 5 minutes on the day's axis (4 to 28; empty until heart rate arrives finer than an hour, docs/health-setup.md) and `"heart_range"`: `{"min", "avg", "max"}` from the daily numbers.
 - `GET /api/calendar`: each block also has `"detail"`; a day without an
   entry has `"summary": null, "blocks": []`. Each block has `"layer"`
   (`activity` | `sleep` | `screen` | `place`), `"time"` (`measured` | `booked` |

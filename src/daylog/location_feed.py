@@ -503,6 +503,104 @@ def name_stay(
     return place_id, named
 
 
+# -- asking about spots it can't name ----------------------------------------------
+
+SKIPPED = "location/skipped.yaml"  # spots the user said aren't worth naming
+ASK_BACK_DAYS = 30
+ASK_MIN_HOURS = 0.75  # a spot is asked about once you've spent this long there
+
+
+def unnamed_spots(
+    by_day: dict[date, list[dict[str, Any]]],
+    skipped: list[dict[str, Any]] | None = None,
+    limit: int = 5,
+    today: date | None = None,
+) -> list[dict[str, Any]]:
+    """Places the phone kept stopping at that have no name: stays at no known
+    place grouped within PLACE_RADIUS_M, each with its centre, total hours,
+    the days seen and its recent stays. Ranked by time spent, a week ago
+    counting half as much as today, so the question is about where you are
+    now. Spots near one the user skipped are left out."""
+    spots: list[dict[str, Any]] = []
+    newest = today or max(by_day, default=date.today())
+    for day in sorted(by_day):
+        for v in by_day[day]:
+            lat, lon = _num(v.get("lat")), _num(v.get("lon"))
+            a, b = _when(v.get("start")), _when(v.get("end"))
+            if v.get("place") or lat is None or lon is None or a is None or b is None:
+                continue
+            hours = (b - a).total_seconds() / 3600
+            if hours <= 0:
+                continue
+            spot = next(
+                (s for s in spots if distance_m(s["lat"], s["lon"], lat, lon) <= PLACE_RADIUS_M),
+                None,
+            )
+            if spot is None:
+                spot = {
+                    "lat": lat,
+                    "lon": lon,
+                    "hours": 0.0,
+                    "weight": 0.0,
+                    "days": [],
+                    "stays": [],
+                }
+                spots.append(spot)
+            spot["weight"] += hours * 0.5 ** (max(0, (newest - day).days) / 7)
+            total = spot["hours"] + hours
+            spot["lat"] = (spot["lat"] * spot["hours"] + lat * hours) / total
+            spot["lon"] = (spot["lon"] * spot["hours"] + lon * hours) / total
+            spot["hours"] = total
+            if day.isoformat() not in spot["days"]:
+                spot["days"].append(day.isoformat())
+            spot["stays"].append(
+                {
+                    "date": day.isoformat(),
+                    "from": f"{a:%H:%M}",
+                    "to": f"{b:%H:%M}",
+                    "hours": round(hours, 2),
+                }
+            )
+    out = []
+    for s in sorted(spots, key=lambda s: -s["weight"]):
+        if s["hours"] < ASK_MIN_HOURS:
+            continue
+        near_skip = any(
+            (k_lat := _num(k.get("lat"))) is not None
+            and (k_lon := _num(k.get("lon"))) is not None
+            and distance_m(s["lat"], s["lon"], k_lat, k_lon) <= PLACE_RADIUS_M
+            for k in skipped or []
+        )
+        if near_skip:
+            continue
+        out.append(
+            {
+                "lat": round(s["lat"], 6),
+                "lon": round(s["lon"], 6),
+                "hours": round(s["hours"], 1),
+                "days": s["days"],
+                "stays": s["stays"][-6:],
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def spots_to_ask(v: Vault, today: date, limit: int = 5) -> list[dict[str, Any]]:
+    by_day = read_days(v, today - timedelta(days=ASK_BACK_DAYS), today)
+    skipped = v.read_yaml(SKIPPED, [])
+    return unnamed_spots(by_day, skipped if isinstance(skipped, list) else [], limit, today)
+
+
+def skip_spot(v: Vault, lat: float, lon: float, today: date) -> None:
+    """Stop asking about a spot (and anything within PLACE_RADIUS_M of it)."""
+    skipped = v.read_yaml(SKIPPED, [])
+    skipped = skipped if isinstance(skipped, list) else []
+    skipped.append({"lat": round(lat, 6), "lon": round(lon, 6), "on": today.isoformat()})
+    v.write_yaml(SKIPPED, skipped, "location: stop asking about a spot")
+
+
 # -- travel times, measured ----------------------------------------------------------
 
 MAX_LEG_HOURS = 3.0  # a longer gap is a day out, not a trip between two places
