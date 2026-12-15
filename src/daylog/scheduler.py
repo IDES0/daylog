@@ -19,7 +19,7 @@ from typing import Any
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from daylog import daily, llm, location_feed, plan_flow, push, runtime, services
+from daylog import daily, llm, location_feed, plan_flow, push, runtime, services, spot_guess
 from daylog.places import PlaceIndex
 from daylog.vault import Vault
 from daylog.webapp.api import Api
@@ -110,6 +110,20 @@ def end_of_day(api: Api, v: Vault | None = None, now: datetime | None = None) ->
     if notable:
         body = push.lock_screen("\n".join(notable))
         push.send(v, "Goal totals corrected", body, "/#/you")
+    look_up_spots(v, now.date())
+
+
+def look_up_spots(v: Vault, today: date) -> None:
+    """While nobody waits: look up on the map the spots the phone stopped at
+    lately (spot_guess.warm), so the morning's "name your places" card is
+    filled in. The public map servers are slow and sometimes full: whatever
+    fails is tried again the next night or when the card is opened."""
+    try:
+        made = spot_guess.warm(v, today)
+        if made:
+            logger.info("looked up %d spots on the map", made)
+    except Exception:
+        logger.exception("looking up spots on the map failed")
 
 
 def weekly(api: Api, v: Vault | None = None, now: datetime | None = None) -> None:

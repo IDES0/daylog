@@ -795,7 +795,7 @@ const SCREEN_W = 14; // % of a day column kept for the screen-time strip (right 
 const PLACE_W = 10;  // % kept for where the phone says you were (left edge)
 const travelTime = m => m >= 60 ? `${Math.floor(m / 60)} h ${pad(m % 60)}` : `${m} min`;
 const blkName = b => b.layer === "place" && b.label === "travel" ? `On the move ${travelTime(b.facts?.minutes || 0)} ${b.detail}`
-  : b.layer === "place" ? `📍 ${b.detail || "somewhere unnamed"}${b.facts?.guess ? "?" : ""}`
+  : b.layer === "place" ? `📍 ${b.detail || (b.facts?.map ? `maybe ${b.facts.map}` : "somewhere unnamed")}${b.facts?.guess ? "?" : ""}`
   : b.layer === "screen" ? `${b.source === "iphone" ? "iPhone" : "Mac"}: ${b.detail}`
   : b.layer === "sleep" && b.facts?.part === "wake" && b.facts.asleep_h != null ? `Slept ${num(b.facts.asleep_h)} h`
   : words(b.label) + (b.facts?.training ? ` · ${b.facts.training}` : "") + (b.session ? ` ${b.session}` : "");
@@ -828,7 +828,7 @@ function blkFacts(b) {
   if (b.layer === "screen") return Object.entries(f.apps || {}).map(([a, m]) => `${a} ${m} min`).join(" · ");
   if (b.layer === "place" && b.label === "travel") return f.km != null ? `${num(f.km)} km straight-line` : "";
   if (b.layer === "place") return f.guess ? "matched to your note; not saved yet"
-    : b.detail ? "where your phone was" : (f.lat != null ? `near ${num(f.lat, 3)}, ${num(f.lon, 3)}` : "");
+    : b.detail ? "where your phone was" : f.map ? "what the map has here; not saved yet" : (f.lat != null ? `near ${num(f.lat, 3)}, ${num(f.lon, 3)}` : "");
   if (b.time === "booked") return ["booked", f.title && f.title !== b.detail ? f.title : "", f.place || "", f.source || ""].filter(Boolean).join(" · ");
   if (b.time !== "measured") return "";
   if (b.source === "phone") return ["timed by your phone", f.name ? `at ${f.name}` : "", f.stay ? `there ${f.stay}` : ""].filter(Boolean).join(" · ");
@@ -1110,7 +1110,7 @@ function dayStory(blocks) {
         : { t: b.start, end, hue: 40, what: `On the move, ${travelTime(b.facts.minutes)}`, more: `${b.detail} · ${num(b.facts.km)} km`, tag: "phone" });
     } else if (b.layer === "place") {
       if (end - b.start < 1 / 3 || end >= 27.9 || timedFrom.some(a => Math.abs(a.start - b.start) < 0.03)) continue;
-      items.push({ t: b.start, end, hue: 150, what: b.detail ? `At ${b.detail}${b.facts?.guess ? "?" : ""}` : "Somewhere without a name",
+      items.push({ t: b.start, end, hue: 150, what: b.detail ? `At ${b.detail}${b.facts?.guess ? "?" : ""}` : b.facts?.map ? `Maybe ${b.facts.map}` : "Somewhere without a name",
         more: b.facts?.guess ? "named from your note" : b.detail ? "" : "name it below", tag: "phone" });
     }
   }
@@ -1146,13 +1146,21 @@ function dayNumbers(day) {
 // /api/places/from-stay): it joins the places tree and every stay there takes
 // the name, so activities and travel times can use it.
 const STAY_KINDS = [["food", "Food / café"], ["stay", "Where I sleep"], ["venue", "Venue / school / gym"],
-  ["fly_site", "Fly site"], ["surf_spot", "Surf spot"], ["beach", "Beach"], ["viewpoint", "Viewpoint"],
+  ["fly_site", "Fly site"], ["surf_spot", "Surf spot"], ["wave_pool", "Wave pool"], ["wind_spot", "Kite / wind spot"],
+  ["dive_site", "Dive site / cenote"], ["beach", "Beach"], ["viewpoint", "Viewpoint"], ["hike", "Hike / trail"],
   ["transit", "Transit"], ["other", "Other"]];
 function whereYouWere(date, blocks) {
   const stays = blocks.filter(b => b.layer === "place" && b.label !== "travel");
   if (!stays.length) return null;
-  return h("div.stack", h("div.faint", { style: { "font-size": "12.5px" } }, "Where you were (the green strip)"), stays.map(b => {
-    const label = b.detail ? `${b.detail}${b.facts?.guess ? " (from your note)" : ""}` : `somewhere unnamed, near ${num(b.facts?.lat, 3)}, ${num(b.facts?.lon, 3)}`;
+  const unnamed = stays.some(b => !b.detail && b.facts?.lat != null && blkEnd(b) - b.start >= 0.25);
+  const all = h("div");
+  const allBtn = unnamed ? h("button.btn.sm", { type: "button", onclick: () => {
+    allBtn.remove();
+    load(all, () => api(`/api/places/day-card?date=${date}`), d => all.append(d.card ? dayPlacesCard(d.card, () => { S.homeStale = true; })
+      : empty(null, d.looking ? "Still looking these up on the map; try again in a few minutes." : "Nothing here left to name.")));
+  } }, "Name them all") : null;
+  return h("div.stack", h("div.row.between", h("div.faint", { style: { "font-size": "12.5px" } }, "Where you were (the green strip)"), allBtn), all, stays.map(b => {
+    const label = b.detail ? `${b.detail}${b.facts?.guess ? " (from your note)" : ""}` : b.facts?.map ? `maybe ${b.facts.map}` : `somewhere unnamed, near ${num(b.facts?.lat, 3)}, ${num(b.facts?.lon, 3)}`;
     const line = h("span", `${clock(b.start)}–${clock(blkEnd(b))} · ${label}`);
     if (b.detail || !b.facts || b.facts.lat == null || blkEnd(b) - b.start < 0.5) return h("div", line);
     const res = h("div");
@@ -1226,15 +1234,85 @@ async function loadSpots() {
   try { later = +(localStorage.getItem(SPOT_LATER_KEY) || 0); } catch { /* private mode */ }
   if (Date.now() < later) { c.hidden = true; return; }
   try {
-    const d = await api("/api/places/unnamed");
-    S.spots = d.spots || []; S.spotAt = 0;
+    const d = await api("/api/places/day-card");
+    if (d.card) { drawDayCard(d.card); return; }
+    const u = await api("/api/places/unnamed");
+    S.spots = u.spots || []; S.spotAt = 0;
     drawSpot();
   } catch { c.hidden = true; }
+}
+
+// Home's card for the latest recent day with places to name: every stop's
+// guess filled in, one Save. While the map is still being asked (slow public
+// servers, in the background), it checks again for a few minutes.
+function drawDayCard(card, tries = 0) {
+  const c = S.hWhere;
+  c.hidden = false;
+  c.head.querySelector("h2").textContent = `Name ${weekday(card.date)}'s places`;
+  fill(c.body, dayPlacesCard(card, () => { setTimeout(loadSpots, 1200); }));
+  if (card.looking && tries < 8) {
+    clearTimeout(S.dayCardPoll);
+    S.dayCardPoll = setTimeout(async () => {
+      if (c.hidden || c.querySelector("input:focus, select:focus")) return;
+      try {
+        const d = await api(`/api/places/day-card?date=${card.date}`);
+        if (d.card) drawDayCard(d.card, tries + 1);
+      } catch { /* try again on the next visit */ }
+    }, 45000);
+  }
+}
+
+// A day's stops with their guesses: tick to save with the name and kind
+// shown (edit either), untick to never be asked about that spot again.
+function dayPlacesCard(card, done) {
+  const res = h("div");
+  const rows = card.rows.map(r => {
+    const tick = h("input", { type: "checkbox", "aria-label": "Save this place", checked: !!r.name });
+    const name = h("input.input", { value: r.name, placeholder: "What is it?", "aria-label": "Place name", maxlength: 80,
+      oninput: () => { tick.checked = !!name.value.trim(); } });
+    const kind = h("select.input", { "aria-label": "Kind of place" }, STAY_KINDS.map(([v, t]) => h("option", { value: v, selected: v === (STAY_KINDS.some(([k]) => k === r.kind) ? r.kind : "other") }, t)));
+    const mapBox = h("div");
+    const mapBtn = h("button.btn.ghost.sm", { type: "button", onclick: () => {
+      if (!mapBox.childElementCount) mapBox.append(spotMap(r.lat, r.lon)); else mapBox.replaceChildren();
+    } }, "Map");
+    const hours = r.hours >= 1 ? `${num(r.hours)} h` : `${Math.round(r.hours * 60)} min`;
+    const el = h("div.place-row",
+      h("label.place-when", tick, h("span", `${r.times.join(", ")} · ${hours}`)),
+      h("div.place-edit", name, kind, mapBtn),
+      r.why ? h("div.place-why", r.sure ? r.why : `${r.why}? check it`) : h("div.place-why", "No guess: name it, or untick to skip it."),
+      mapBox);
+    return { r, tick, name, kind, el };
+  });
+  const save = h("button.btn.primary", { type: "button" }, "Save");
+  save.addEventListener("click", () => {
+    const blank = rows.find(x => x.tick.checked && !x.name.value.trim());
+    if (blank) { blank.name.focus(); return; }
+    const named = rows.filter(x => x.tick.checked).map(x => ({ lat: x.r.lat, lon: x.r.lon, also: x.r.also || [], name: x.name.value.trim(), kind: x.kind.value }));
+    const skip = rows.filter(x => !x.tick.checked).flatMap(x => [{ lat: x.r.lat, lon: x.r.lon }, ...(x.r.also || []).map(([lat, lon]) => ({ lat, lon }))]);
+    runSlow({
+      target: res, button: save, label: "Saving the places…",
+      call: () => post("/api/places/day-card", { date: card.date, named, skip }),
+      render: d => { res.append(okMsg(d.message || "Saved.")); S.homeStale = true; save.disabled = true; setTimeout(done, 1200); },
+    });
+  });
+  const later = h("button.btn.ghost", { type: "button", onclick: () => {
+    try { localStorage.setItem(SPOT_LATER_KEY, String(Date.now() + 3 * 864e5)); } catch { /* private mode */ }
+    if (S.hWhere) S.hWhere.hidden = true;
+  } }, "Later");
+  const extra = [card.folded ? `${card.folded} quick stop${card.folded === 1 ? "" : "s"} counted as part of a trip` : "",
+    card.minor ? `${card.minor} short stop${card.minor === 1 ? "" : "s"} not worth asking about` : ""].filter(Boolean).join(" · ");
+  return h("div.stack",
+    h("p.muted", `${weekday(card.date)} ${short(card.date)}: ${card.rows.length} place${card.rows.length === 1 ? "" : "s"} your phone stopped at. Guesses are filled in; untick any you don't want named and it won't ask again.`),
+    extra ? h("p.faint", { style: { "font-size": "12.5px" } }, extra) : null,
+    card.looking ? h("p.faint", { style: { "font-size": "12.5px" } }, `Still asking the map about ${card.looking} of them; guesses fill in as they arrive.`) : null,
+    rows.map(x => x.el),
+    h("div.btns", save, later), res);
 }
 function drawSpot() {
   const c = S.hWhere, sp = (S.spots || [])[S.spotAt];
   if (!sp) { c.hidden = true; return; }
   c.hidden = false;
+  c.head.querySelector("h2").textContent = "Where is this?";
   const done = () => { S.spots.splice(S.spotAt, 1); S.spotAt = 0; drawSpot(); };
   fill(c.body, spotAsk(sp, done, S.spots.length > 1 ? () => { S.spotAt = (S.spotAt + 1) % S.spots.length; drawSpot(); } : null));
 }
