@@ -58,6 +58,7 @@ from daylog import (
     review,
     ripple_flow,
     services,
+    spot_guess,
     timeline,
     transcribe,
     vocab,
@@ -159,6 +160,9 @@ def csrf_ok(method: str, headers: Mapping[str, str]) -> bool:
 
 def body_limit(path: str) -> int:
     return MAX_VOICE_BYTES if path == "/api/voice" else MAX_JSON_BYTES
+
+
+_LOOKING = threading.Lock()  # one background map lookup run at a time
 
 
 def heart_line(
@@ -295,6 +299,7 @@ class Api:
             (r"/api/trail", self.trail),
             (r"/api/places", self.places),
             (r"/api/places/unnamed", self.unnamed_spots),
+            (r"/api/places/day-card", self.day_card),
             (r"/api/places/([A-Za-z0-9_.-]+)", self.place),
             (r"/api/wishlist", self.wishlist),
             (r"/api/rankings", self.rankings),
@@ -312,6 +317,7 @@ class Api:
             (r"/api/journal/(\d{4}-\d{2}-\d{2})/move", self.move_note),
             (r"/api/places/from-stay", self.name_stay),
             (r"/api/places/skip-spot", self.skip_spot),
+            (r"/api/places/day-card", self.save_day_card),
             (r"/api/chat", self.chat_send),
             (r"/api/chat/reset", self.chat_reset),
             (r"/api/push/subscribe", self.push_subscribe),
@@ -522,6 +528,7 @@ class Api:
         names = {str(n["id"]): str(n.get("name") or n["id"]) for n in place_nodes if n.get("id")}
         numbers = v.read_yaml(health.FILE, {})
         graph = Graph(v.read_disciplines())
+        look = spot_guess.Lookups(v, today, budget=0)
         out = []
         for d in days:
             entry = entries.get(d)
@@ -536,6 +543,15 @@ class Api:
                 names,
                 place_nodes,
             )
+            for b in blocks:
+                # An unnamed stay says what the map has there (cache only).
+                lat, lon = b.facts.get("lat"), b.facts.get("lon")
+                if b.layer != "place" or b.detail:
+                    continue
+                if not (isinstance(lat, float | int) and isinstance(lon, float | int)):
+                    continue
+                if label := spot_guess.label_for(look, float(lat), float(lon)):
+                    b.facts["map"] = label
             out.append(
                 {
                     "date": d.isoformat(),
@@ -707,6 +723,74 @@ class Api:
         """Spots the phone kept stopping at with no name, for the "Where is
         this?" card (location_feed.unnamed_spots)."""
         return 200, {"spots": location_feed.spots_to_ask(self._vault(), self._today())}
+
+    def day_card(self, req: Request, m: re.Match[str]) -> Reply:
+        """A day's stays at no known place with their guesses, for the one-tap
+        "name your places" card (spot_guess). `?date=` for one day, else the
+        latest recent day with any. Built from the map cache alone; spots not
+        looked up yet are looked up in the background (`looking`), so the app
+        can ask again in a while."""
+        v, today = self._vault(), self._today()
+        if req.arg("date"):
+            day = self._past_day(req.arg("date"))
+            card: dict[str, Any] | None = spot_guess.day_guesses(
+                v, day, spot_guess.Lookups(v, today, budget=0)
+            )
+        else:
+            day, card = None, spot_guess.next_day(v, today)
+        if card and card["looking"]:
+            self._look_up_spots(day or date.fromisoformat(card["date"]))
+        return 200, {"card": card if card and card["rows"] else None}
+
+    def _look_up_spots(self, day: date) -> None:
+        """One background lookup run at a time."""
+        if not _LOOKING.acquire(blocking=False):
+            return
+        v, today = self._vault(), self._today()
+
+        def run() -> None:
+            try:
+                spot_guess.warm(v, today, only=day)
+            except Exception:
+                logger.exception("looking up spots on the map failed")
+            finally:
+                _LOOKING.release()
+
+        self._spawn(run)
+
+    def save_day_card(self, req: Request, m: re.Match[str]) -> Reply:
+        """The day's card confirmed: the user's own taps on each name and kind,
+        so the places are written at once (as Name it does)."""
+        data = self._json(req)
+        day = self._past_day(data.get("date"))
+
+        def spots(key: str) -> list[dict[str, Any]]:
+            items = data.get(key) or []
+            if not isinstance(items, list) or len(items) > 40:
+                raise ApiError(400, "bad_items", f"'{key}' must be a list.")
+            out = []
+            for item in items:
+                if not isinstance(item, dict):
+                    raise ApiError(400, "bad_items", f"Each of '{key}' must be an object.")
+                for k in ("lat", "lon"):
+                    x = item.get(k)
+                    if not isinstance(x, int | float) or isinstance(x, bool):
+                        raise ApiError(400, "bad_coords", "'lat' and 'lon' must be numbers.")
+                also = item.get("also") or []
+                if not isinstance(also, list) or not all(
+                    isinstance(p, list)
+                    and len(p) == 2
+                    and all(isinstance(x, int | float) and not isinstance(x, bool) for x in p)
+                    for p in also
+                ):
+                    raise ApiError(400, "bad_coords", "'also' must be [lat, lon] pairs.")
+                out.append(item)
+            return out
+
+        message = spot_guess.save_day(
+            self._vault(), day, spots("named"), spots("skip"), self._today()
+        )
+        return 200, {"message": message}
 
     def skip_spot(self, req: Request, m: re.Match[str]) -> Reply:
         """Stop asking about a spot: the user's own tap, written at once."""

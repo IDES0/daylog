@@ -392,7 +392,15 @@ calendar ("Name it", with a satellite / street map of the spot and a Street
 View link): it becomes a place and every stay there takes the name. Home
 asks about one such spot at a time ("Where is this?": the one you've spent
 the most recent time at, with its map and when you were there): name it,
-"Not worth naming" (never asked again), or Later (three days). The map
+"Not worth naming" (never asked again), or Later (three days). Before that,
+Home shows **a day's places to name** in one card (the latest of the last 7
+days with any): each stop's guess filled in from what you said that day
+(the place you dove, flew, surfed), where you slept, and OpenStreetMap
+(airport, restaurant, hotel, cenote, gas station...); quick stops mid-trip
+count as the trip and short one-offs aren't asked. Tick to save, untick to
+never be asked; a day's sheet has "Name them all". Map lookups run in the
+background (nightly, and when a card opens) and are cached, each spot once
+(spot_guess.py). The map
 tiles (Esri imagery, OpenStreetMap) load in your browser only when a spot
 is shown.
 
@@ -498,6 +506,8 @@ src/daylog/
                    simple daily shape, merged into health.yaml and health/days/.
   measures.py      Derived from the day files: screen sessions and blocks,
                    minutes per app, which workout is which told activity.
+  spot_guess.py    What the phone's stops are: guesses from notes, nights
+                   and OpenStreetMap (cached lookups), the one-tap day card.
   health_stats.py  Trends, 28-day baselines, correlations; the measured lines
                    for the brief, the weekly review and chat.
   analytics.py     Read-only PostHog queries for the personal site;

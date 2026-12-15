@@ -528,3 +528,44 @@ def test_heart_line_runs_4am_to_4am_on_the_days_axis() -> None:
     assert webapi.heart_range(
         {"heart_rate_min": 48.2, "heart_rate_avg": 80, "heart_rate_max": 171}
     ) == {"min": 48, "avg": 80, "max": 171}
+
+
+def test_a_days_places_card_comes_from_the_cache_and_saves_in_one_tap(
+    app: App, vault: Vault
+) -> None:
+    today = app.api._today()
+    day = today - timedelta(days=1)
+    vault.write_yaml(
+        location_feed.day_file(day),
+        {
+            "visits": [
+                {
+                    "start": f"{day} 09:00:00 -0600",
+                    "end": f"{day} 11:00:00 -0600",
+                    "lat": 45.5,
+                    "lon": 7.5,
+                }
+            ]
+        },
+        "location: seed",
+    )
+    assert _json(app, "GET", "/api/places/day-card", signed_in=False)[0] == 401
+    status, body = _json(app, "GET", "/api/places/day-card")
+    card = body["card"]
+    # Nothing looked up yet (the lookup runs in the background): no guess, still asked.
+    assert status == 200 and card["date"] == day.isoformat() and card["looking"] == 1
+    assert [(r["name"], r["hours"]) for r in card["rows"]] == [("", 2.0)]
+
+    bad = {
+        "date": day.isoformat(),
+        "named": [{"lat": "x", "lon": 7.5, "name": "A", "kind": "food"}],
+    }
+    assert _json(app, "POST", "/api/places/day-card", bad)[0] == 400
+    good = {
+        "date": day.isoformat(),
+        "named": [{"lat": 45.5, "lon": 7.5, "name": "Corner Diner", "kind": "food"}],
+        "skip": [],
+    }
+    status, body = _json(app, "POST", "/api/places/day-card", good)
+    assert status == 200 and body["message"] == "Saved 1 place."
+    assert _json(app, "GET", "/api/places/day-card")[1]["card"] is None
